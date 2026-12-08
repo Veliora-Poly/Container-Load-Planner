@@ -966,17 +966,23 @@ async function refreshProducts(){
   libMode='shared';
   renderLib();
 }
-async function libSave(entries){
+async function libSave(items){
   let n=0;
-  const known=new Map(lib.map(x=>[lname(x.name).toLowerCase(),x]));
-  for(const e of entries){
-    const key=lname(e.name).toLowerCase(),existing=known.get(key);
+  for(const item of items){
+    if(!item)continue;
+    const product=libEntry(item);
+    const id=typeof item.savedProductId==='string'?item.savedProductId:'';
     try{
-      const result=existing&&existing.id
-        ?await workspaceRequest('products_update',{token:deviceToken,id:existing.id,product:e})
-        :await workspaceRequest('products_create',{token:deviceToken,product:e});
-      if(!result.success||!result.product)throw new Error('The product could not be saved.');
-      known.set(key,result.product);
+      const result=id
+        ?await workspaceRequest('products_update',{token:deviceToken,id,product})
+        :await workspaceRequest('products_create',{token:deviceToken,product});
+      if(!result.success||!result.product||!result.product.id){
+        throw new Error('The product could not be saved.');
+      }
+      // Keep the database identity with this working-plan item.
+      // Future saves will update this exact row, even if its name changes.
+      item.savedProductId=result.product.id;
+      save();
       n++;
     }catch(err){
       setLibNote(err.message||'Could not save right now. Try again.');
@@ -997,8 +1003,12 @@ async function libDelete(e){
 }
 function libAdd(e,qty){
   const f=1/UF[S.unit],g=1/WF[S.wunit],u=S.unit;snap();
-  const it={name:lname(e.name)||'Product',l:rnd(num(e.l)*f,u),w:rnd(num(e.w)*f,u),h:rnd(num(e.h)*f,u),q:qty,kg:Math.round(num(e.kg)*g*100)/100,rot:e.rot==='upright'?'upright':'any',stack:e.stack!==false,color:HEX.test(e.color)?e.color:COLS[S.items.length%COLS.length]};
-  const same=S.items.find(x=>lname(x.name).toLowerCase()===it.name.toLowerCase()&&num(x.l)===it.l&&num(x.w)===it.w&&num(x.h)===it.h);
+  const it={name:lname(e.name)||'Product',l:rnd(num(e.l)*f,u),w:rnd(num(e.w)*f,u),h:rnd(num(e.h)*f,u),q:qty,kg:Math.round(num(e.kg)*g*100)/100,rot:e.rot==='upright'?'upright':'any',stack:e.stack!==false,color:HEX.test(e.color)?e.color:COLS[S.items.length%COLS.length],savedProductId:e.id||''};
+  // Match a saved product by its ID, not by its display name.
+  // This keeps two different products with identical names separate.
+  const same=e.id
+    ?S.items.find(x=>x.savedProductId===e.id)
+    :S.items.find(x=>!x.savedProductId&&lname(x.name).toLowerCase()===it.name.toLowerCase()&&num(x.l)===it.l&&num(x.w)===it.w&&num(x.h)===it.h);
   if(same)same.q=Math.floor(num(same.q))+qty;else S.items.push(it);
   save();renderCards();calc();
 }
@@ -1012,14 +1022,14 @@ $('cards').addEventListener('click',async e=>{
   const i=e.target.dataset.save;
   if(i==null||!S.items[+i])return;
   const b=e.target;b.disabled=true;
-  const n=await libSave([libEntry(S.items[+i])]);
+  const n=await libSave([S.items[+i]]);
   b.disabled=false;b.textContent=n?'Saved':'Save';
   setTimeout(()=>{if(b.isConnected)b.textContent='Save'},1500);
 });
 $('saveAll').onclick=async()=>{
   const b=$('saveAll');if(!S.items.length)return;
   b.disabled=true;
-  const n=await libSave(S.items.map(libEntry));
+  const n=await libSave(S.items);
   b.disabled=false;b.textContent=n?'Saved '+n:'Save all to list';
   setTimeout(()=>{b.textContent='Save all to list'},1800);
 };
