@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Container Load Planner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool for shippers: exact, dense, calm
+   IDEA a stowage plan sheet clipped to a live 3D view of the box
+   PICTURE the container in 3D, cargo stowed back-to-door, overflow stacked red past the doors
+   COLOUR container-steel blue band, white sheet, safety orange controls, red for overflow
+   TYPE Barlow Condensed (stencil-like freight lettering) + Barlow
+   LAYOUT laptop: steel band with verdict + figures, 3D view left 62%, cargo sheet right; phone: verdict, view, controls */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1217);--ink:light-dark(#10202c,#e6edf2);--mut:light-dark(#566673,#93a3af);--line:light-dark(#d6dee4,#25333d);--panel:light-dark(#f2f5f7,#131c23);--steel:light-dark(#123a5a,#0b2439);--scene:light-dark(#dbe3e8,#0f1a22);--acc:#f26b1d;--ok:light-dark(#0f7b5a,#41c99b);--bad:light-dark(#c8102e,#ff5d70)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:-.01em;line-height:1.05;margin:0}
+.band{padding-block:clamp(18px,3vw,32px);padding-inline:max(4vw,16px)}
+.top{background:var(--steel);color:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:24px;align-items:end}
+.top h1{font-size:clamp(32px,4vw,46px);font-weight:700}
+.top p{margin:6px 0 0;color:#c4d5e2;font-size:15px}
+.verdict{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:end;justify-content:flex-end}
+.big{font-size:clamp(30px,4vw,44px);font-weight:700;max-width:100%;overflow-wrap:anywhere;text-wrap:balance}
+.big.ok{color:#6fe3b8}.big.bad{color:#ff8a96}
+.fg{display:grid;gap:2px;min-width:120px}
+.fg b{font:600 22px "Barlow Condensed",sans-serif;white-space:nowrap}
+.fg span{font-size:13px;color:#c4d5e2}
+.meter{position:relative;height:6px;background:#ffffff26;border-radius:3px}.meter i{display:block;height:100%;background:var(--acc);border-radius:3px}.meter s{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;margin-left:-1px}
+.fg b.hit{color:#6fe3b8}
+.status{min-height:1.4em;color:#ffd2b8!important;font-size:14px!important}
+body.busy #vp canvas,body.busy .big{opacity:.55;transition:opacity .2s}
+.topup{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;color:var(--ok);font-weight:600}.topup button{min-height:36px;padding:2px 12px;font-size:14px;border-color:var(--ok);color:var(--ok)}
+.work{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);gap:0;border-bottom:1px solid var(--line)}
+.view{display:flex;flex-direction:column;border-right:1px solid var(--line);align-self:start;position:sticky;top:0;background:var(--bg);z-index:1}
+#vp{position:relative;height:clamp(340px,calc(100svh - 150px),640px);background:var(--scene);touch-action:none}
+#vp canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
+.tools{position:absolute;top:12px;left:12px;display:flex;flex-wrap:wrap;gap:6px;z-index:2}
+.tools button{background:color-mix(in srgb,var(--bg) 88%,transparent);color:var(--ink);border:1px solid var(--line);min-height:36px;padding:4px 12px;font-size:14px}
+.tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#tip{position:absolute;pointer-events:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:6px 10px;font-size:13px;border-radius:6px;display:none;z-index:3;max-width:240px;box-shadow:0 2px 8px #0003}
+#msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);font-size:15px;text-align:center;padding:20px}
+.seqbar{display:flex;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+.seqbar input{flex:1;min-width:160px;accent-color:var(--acc);height:44px}
+#byRow[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seqbar span{font-size:14px;color:var(--mut);white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 16px 14px;font-size:14px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.panel{background:var(--panel);padding:18px max(16px,1.6vw);display:grid;gap:18px;align-content:start}
+h2{font-size:24px;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:grid;gap:3px;font-size:13px;color:var(--mut)}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:40px;padding:6px 8px;width:100%}
+input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--bg);min-height:44px;padding:6px 14px;font-weight:500}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:hover{border-color:var(--ink)}
+.cgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.cards{display:grid;gap:10px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:8px}
+.card .h{display:flex;gap:8px;align-items:center}
+.card .h input[type=color]{width:40px;min-height:40px;padding:2px;flex:none}
+.card .h input[type=text]{flex:1}
+.card .h button{flex:none;min-height:40px;padding:4px 10px;color:var(--mut)}
+.dims{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.opts{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px}
+.opts select{width:auto;min-height:36px;font-size:15px}
+.opts label{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:14px;min-height:36px}
+.opts input[type=checkbox]{width:18px;min-height:18px;accent-color:var(--acc)}
+.res{margin-left:auto;font-weight:600;font-size:14px;white-space:nowrap}
+.res.ok{color:var(--ok)}.res.bad{color:var(--bad)}
+.note{font-size:13px;color:var(--mut);margin:0}
+.lib{display:grid;gap:6px;margin-top:8px;max-height:330px;overflow-y:auto}
+.lrow{display:grid;grid-template-columns:14px minmax(0,1fr) 74px auto auto;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.lrow i{width:14px;height:14px;border-radius:3px}
+.lrow b{display:block;font-weight:600;overflow-wrap:anywhere}
+.lrow small{display:block;color:var(--mut);font-size:13px}
+.lrow input{min-height:36px;padding:4px 6px}
+.lrow button{min-height:36px;padding:2px 10px;font-size:14px}
+.lrow button.x{color:var(--mut)}
+.lempty{color:var(--mut);font-size:14px;padding:10px;border:1px dashed var(--line);border-radius:8px}
+body.ro .lsave,body.ro #saveAll,body.ro .lrow button.x{display:none}
+@media(max-width:600px){.lrow{grid-template-columns:14px minmax(0,1fr) 64px auto}.lrow button.x{grid-column:2;justify-self:start}}
+.card.lastc{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+.fitq{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;color:var(--bad);font-weight:600}.fitq button{min-height:36px;padding:2px 12px;font-size:14px}
+.rowp{margin:0;font-size:14px;color:var(--mut);border-top:1px dashed var(--line);padding-top:6px}.rowp:empty{display:none}.rowp b{color:var(--ink);font-weight:600}
+.plan{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:32px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--mut);font-weight:500}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bad{color:var(--bad)}.ok{color:var(--ok)}
+.facts{display:grid;gap:12px;align-content:start}
+.facts p{margin:0}
+.facts b{font-weight:600}
+#copyout{white-space:pre-wrap;font-size:13px;background:var(--panel);padding:10px;border-radius:6px;display:none;overflow-x:auto}
+
+#rep{position:fixed;left:-20000px;top:0;z-index:-1}
+.rp{width:1123px;height:794px;box-sizing:border-box;padding:34px 40px 30px;background:#fff;color:#10202c;font:14px/1.4 Barlow,Arial,sans-serif;position:relative;overflow:hidden;color-scheme:light}
+.rp h1{font:700 30px/1.05 "Barlow Condensed",Arial,sans-serif;margin:0;color:#123a5a}
+.rp h2{font:700 19px/1.1 "Barlow Condensed",Arial,sans-serif;margin:12px 0 6px;color:#123a5a}
+.rh{display:flex;align-items:flex-end;gap:20px;border-bottom:3px solid #123a5a;padding-bottom:10px}
+.rh>div:first-child{flex:1}.rh p{margin:4px 0 0;color:#566673}
+.rv{font:700 26px "Barlow Condensed",Arial,sans-serif;color:#0f7b5a}.rv.bad{color:#c8102e}
+.rd{color:#566673;font-size:13px}
+.rfs{display:flex;gap:10px;margin:12px 0 4px}
+.rf{flex:1;background:#f2f5f7;border-radius:6px;padding:8px 10px}.rf b{display:block;font:600 21px "Barlow Condensed",Arial,sans-serif}.rf span{font-size:12px;color:#566673}
+.riso{display:block;width:100%;height:300px;object-fit:contain;margin:4px 0}
+.rl{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;margin-bottom:6px}
+.rp i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.rp table{width:100%;border-collapse:collapse;font-size:13px}
+.rp th{text-align:left;font-weight:600;color:#566673;border-bottom:1.5px solid #123a5a;padding:5px 6px;font-size:12px}
+.rp td{border-bottom:1px solid #d6dee4;padding:5px 6px}
+.rp .n{text-align:right;white-space:nowrap}.rp .bad{color:#c8102e;font-weight:600}
+.rp em{font-style:normal;color:#f26b1d;font-weight:600;font-size:12px}
+.r2{display:grid;grid-template-columns:1.5fr 1fr;gap:24px}.r2 img{display:block;width:100%;height:230px;object-fit:contain;background:#f7f9fa;border-radius:6px}
+.rn p{margin:0 0 7px;font-size:13px}
+.rfoot{position:absolute;left:40px;right:40px;bottom:14px;font-size:11px;color:#8695a1;border-top:1px solid #d6dee4;padding-top:6px}
+.rows{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:32px;border-top:1px solid var(--line)}
+.rowbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.rowbar input[type=range]{flex:1;min-width:140px;accent-color:var(--acc);height:44px;padding:0;border:0}
+.rowbar .lab{font-weight:600;white-space:nowrap;min-width:9ch}
+.rowbar label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--ink)}.rowbar label input{width:auto;min-height:0}
+#rowSvg{width:100%;max-height:min(62vh,520px);display:block;background:var(--scene);border-radius:8px}
+#rowSvg rect.c{stroke:#1b2730;stroke-width:.6}#rowSvg rect.bk{opacity:.5}#rowSvg text{font-family:Barlow,system-ui,sans-serif;fill:#10202c;pointer-events:none}
+.rowinfo{display:grid;gap:10px;align-content:start}.rowinfo p{margin:0}.rowinfo ul{margin:0;padding-left:18px}.rowinfo li{margin:2px 0}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+@media(max-width:980px){.rows{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:980px){.work{grid-template-columns:minmax(0,1fr)}.view{border-right:0;position:static}#vp{height:clamp(340px,58vh,560px)}.top{grid-template-columns:minmax(0,1fr)}.verdict{justify-content:flex-start}.verdict .big{flex-basis:100%}.plan{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){#vp{height:52svh;min-height:320px}.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dims{grid-template-columns:repeat(3,minmax(0,1fr))}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mut)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <div>
+    <h1>Container load planner</h1>
+    <p>Sample cargo: five carton sizes in a 40ft high cube. Edit the products to plan your own shipment.</p>
+    <p id="status" class="status" aria-live="polite"></p>
+  </div>
+  <div class="verdict">
+    <div class="big" id="vText">Calculating…</div>
+    <div class="fg"><b id="fVol">–</b><div class="meter"><i id="mVol" style="width:0"></i><s id="tVol" hidden></s></div><span id="lVol">Volume used</span></div>
+    <div class="fg"><b id="fKg">–</b><div class="meter"><i id="mKg" style="width:0"></i></div><span>Payload used</span></div>
+    <div class="fg"><b id="fLen">–</b><span id="fLenL">Floor left at door</span></div>
+  </div>
+</header>
+
+<main class="work">
+  <section class="view">
+    <div id="vp">
+      <div class="tools" id="tools">
+        <button data-v="iso" aria-pressed="true">3D</button><button data-v="door" aria-pressed="false">Door</button><button data-v="top" aria-pressed="false">Top</button><button data-v="side" aria-pressed="false">Side</button>
+      </div>
+      <div id="msg">Loading 3D view…</div>
+      <div id="tip"></div>
+    </div>
+    <div class="seqbar">
+      <button id="play" class="pri" type="button">Play loading order</button><button id="byRow" type="button" aria-pressed="false" title="Step through the load one row at a time">By row</button>
+      <input id="seq" type="range" min="0" max="0" value="0" aria-label="Loading step">
+      <span id="seqL">–</span>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <aside class="panel">
+    <div>
+      <h2>Container</h2>
+      <div class="row" style="margin-top:10px">
+        <label style="flex:2 1 180px">Type<select id="preset"></select></label>
+        <label style="flex:1 1 80px">Size unit<select id="unit"><option>cm</option><option>mm</option><option>in</option></select></label>
+        <label style="flex:1 1 80px">Weight unit<select id="wunit"><option>kg</option><option>lb</option></select></label>
+        <label style="flex:1 1 100%">Packing style<select id="mode"><option value="best">Maximum fill: rows, best of 5 loading orders</option><option value="list">Rows in the order the products are listed</option><option value="free">Box by box, best fit anywhere</option></select></label>
+      </div>
+      <div class="cgrid" style="margin-top:8px">
+        <label>Inside length<input id="cL" type="number" step="any" min="0"></label>
+        <label>Inside width<input id="cW" type="number" step="any" min="0"></label>
+        <label>Inside height<input id="cH" type="number" step="any" min="0"></label>
+        <label>Max payload<input id="cKg" type="number" step="any" min="0"></label>
+      </div>
+      <div class="cgrid" style="margin-top:8px"><label>Fill target %<input id="target" type="number" step="any" min="0" max="100"></label><label>Min. support %<input id="minSup" type="number" step="5" min="0" max="100"></label><p class="note" style="grid-column:span 2;align-self:end">Support: the share of each stacked carton's base that must rest on cartons below.</p></div>
+      <p class="note" style="margin-top:6px">Typical inside dimensions; check your carrier's figures.</p>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between"><h2>Saved products</h2><span class="note" id="libMode"></span></div>
+      <input id="libQ" type="search" placeholder="Search saved products" aria-label="Search saved products" style="margin-top:10px">
+      <div class="lib" id="lib" aria-live="polite"></div>
+      <p class="note" id="libNote"></p>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between"><h2>Products</h2><span class="note" id="unitNote"></span></div>
+      <div class="cards" id="cards" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="add" class="pri" type="button">Add product</button>
+        <button id="saveAll" type="button">Save all to list</button>
+        <button id="undo" type="button" disabled>Undo</button>
+        <button id="reset" type="button">Reset to sample</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<section class="band rows" id="rowsSec">
+  <div>
+    <h2>Row by row</h2>
+    <div class="rowbar">
+      <button type="button" id="rowPrev" aria-label="Previous row">‹ Prev</button>
+      <input type="range" id="rowSl" min="1" max="1" value="1" aria-label="Row">
+      <button type="button" id="rowNext" aria-label="Next row">Next ›</button>
+      <span class="lab" id="rowLab">–</span>
+    </div>
+    <svg id="rowSvg" role="img" aria-label="Row face seen from the doors"></svg>
+    <p class="note" style="margin-top:6px">Seen from the doors, looking toward the front wall. Lighter cartons sit further back in this row, behind the cartons of the row before.</p>
+  </div>
+  <div class="rowinfo" id="rowInfo"></div>
+</section>
+<section class="band plan">
+  <div>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2>Load plan</h2><span class="row"><button id="pdf" class="pri" type="button">Download PDF</button><button id="copy" type="button">Copy plan as text</button></span></div><p class="note" id="pdfNote" aria-live="polite"></p>
+    <div class="scroll"><table class="stack" id="tbl"><thead><tr><th>Product</th><th>Size</th><th class="n">Qty</th><th class="n">Loaded</th><th class="n">Won't fit</th><th class="n">Weight loaded</th><th class="n">Volume</th><th>Row pattern</th></tr></thead><tbody></tbody></table></div>
+    <pre id="copyout"></pre>
+  </div>
+  <div class="facts" id="facts"></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const PRE={
+  '20GP':{n:'20ft standard',L:589.8,W:235.2,H:239.3,kg:28200},
+  '40GP':{n:'40ft standard',L:1203.2,W:235.2,H:239.3,kg:26700},
+  '40HC':{n:'40ft high cube',L:1203.2,W:235.2,H:269.8,kg:26500},
+  '45HC':{n:'45ft high cube',L:1355.6,W:235.2,H:269.8,kg:27600},
+  '20RF':{n:'20ft reefer',L:544.4,W:229.4,H:227.6,kg:27400},
+  '40RH':{n:'40ft reefer high cube',L:1158,W:229.4,H:255,kg:29000}
+};
+const COLS=['#e0812f','#2f7fb8','#c94f6d','#8a63b8','#d4b02f','#2fa39c','#9a6b4b','#5a7d2c'];
+const UF={cm:1,mm:.1,in:2.54},WF={kg:1,lb:.45359237};
+const SAMPLE=()=>({unit:'cm',wunit:'kg',mode:'best',target:95,minSup:60,preset:'40HC',C:{L:1203.2,W:235.2,H:269.8,kg:26500},items:[
+  {name:'Kettles',l:60,w:39,h:33.5,q:270,kg:9,rot:'any',stack:true,color:COLS[1]},
+  {name:'Toasters',l:48,w:39,h:38.5,q:200,kg:7,rot:'any',stack:true,color:COLS[0]},
+  {name:'Blenders',l:58,w:47,h:44.5,q:120,kg:12,rot:'any',stack:true,color:COLS[2]},
+  {name:'Irons',l:39,w:29,h:26.5,q:540,kg:5,rot:'any',stack:true,color:COLS[4]},
+  {name:'Spare parts',l:29,w:19.5,h:16.5,q:800,kg:3,rot:'any',stack:true,color:COLS[5]}]});
+let S=null;
+try{S=JSON.parse(localStorage.getItem('clp3'))}catch(e){}
+if(!S||!Array.isArray(S.items)||!S.C)S=SAMPLE();
+const hist=[];
+const save=()=>{try{localStorage.setItem('clp3',JSON.stringify(S))}catch(e){}};
+const snap=()=>{hist.push(JSON.stringify(S));if(hist.length>40)hist.shift();$('undo').disabled=false};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{const n=parseFloat(v);return isFinite(n)&&n>0?n:0};
+const rnd=(v,u)=>u==='mm'?Math.round(v):Math.round(v*100)/100;
+const fmtLen=cm=>S.unit==='in'?(cm/30.48).toFixed(1)+' ft':(cm/100).toFixed(2)+' m';
+const fmtKg=kg=>S.wunit==='lb'?Math.round(kg/WF.lb).toLocaleString()+' lb':Math.round(kg).toLocaleString()+' kg';
+const fmtVol=cm3=>S.unit==='in'?(cm3/28316.8).toFixed(1)+' ft³':(cm3/1e6).toFixed(2)+' m³';
+const E=.01;
+
+/* ---------- packing: extreme points, back wall to door ---------- */
+function orients(it){
+  const {l,w,h}=it;
+  const o=it.rot==='any'?[[l,w,h],[w,l,h],[l,h,w],[h,l,w],[w,h,l],[h,w,l]]:[[l,w,h],[w,l,h]];
+  const seen={};return o.filter(a=>{const k=a.join();if(seen[k])return false;seen[k]=1;return true});
+}
+function lanePlan(it,C){
+  const R=10,Wm=Math.floor(C.W*R+1e-6),opts=[];
+  for(const [dx,dz,dy] of orients(it)){const n=it.stack?Math.floor((C.H+E)/dy):(dy<=C.H+E?1:0);if(n<1||dz>C.W+E||dx>C.L+E)continue;opts.push({dx,dz,dy,n,w:Math.ceil(dz*R-1e-6),v:n/dx})}
+  if(!opts.length)return null;
+  const val=new Float64Array(Wm+1),ch=new Int16Array(Wm+1).fill(-1);
+  for(let w=1;w<=Wm;w++){val[w]=val[w-1];ch[w]=-2;opts.forEach((o,i)=>{if(o.w<=w&&val[w-o.w]+o.v>val[w]+1e-12){val[w]=val[w-o.w]+o.v;ch[w]=i}})}
+  const cnt=opts.map(()=>0);let w=Wm;while(w>0){if(ch[w]===-2){w--;continue}if(ch[w]<0)break;cnt[ch[w]]++;w-=opts[ch[w]].w}
+  const lanes=opts.map((o,i)=>({dx:o.dx,dz:o.dz,dy:o.dy,n:o.n,c:cnt[i]})).filter(l=>l.c).sort((a,b)=>b.dz-a.dz);
+  return lanes.length?{lanes,used:lanes.reduce((a,l)=>a+l.dz*l.c,0)}:null;
+}
+
+function guill(W,H,p,q,rot){
+  const pcs=rot&&p!==q?[[p,q],[q,p]]:[[p,q]];
+  const norm=(L,ds)=>{const seen=new Uint8Array(L+1),arr=[0];seen[0]=1;for(let i=0;i<arr.length&&arr.length<400;i++)for(const d of ds){const v=arr[i]+d;if(v<=L&&!seen[v]){seen[v]=1;arr.push(v)}}return arr.sort((a,b)=>a-b)};
+  const ws=norm(W,[...new Set(pcs.map(x=>x[0]))]),hs=norm(H,[...new Set(pcs.map(x=>x[1]))]);
+  if(ws.length>=400||hs.length>=400||ws.length*hs.length>40000)return null;
+  const idx=(arr,L)=>{const m=new Int16Array(L+1);let k=0;for(let v=0;v<=L;v++){while(k+1<arr.length&&arr[k+1]<=v)k++;m[v]=k}return m};
+  const wi=idx(ws,W),hi=idx(hs,H),nw=ws.length,nh=hs.length;
+  const f=new Int32Array(nw*nh),ch=new Int32Array(nw*nh);
+  for(let i=1;i<nw;i++)for(let j=1;j<nh;j++){
+    const w=ws[i],h=hs[j];let b=0,c=0;
+    pcs.forEach((pc,k)=>{if(pc[0]<=w&&pc[1]<=h&&b<1){b=1;c=-(k+1)}});
+    for(let a=1;a<nw&&ws[a]*2<=w;a++){const v=f[a*nh+j]+f[wi[w-ws[a]]*nh+j];if(v>b){b=v;c=a}}
+    for(let a=1;a<nh&&hs[a]*2<=h;a++){const v=f[i*nh+a]+f[i*nh+hi[h-hs[a]]];if(v>b){b=v;c=10000+a}}
+    f[i*nh+j]=b;ch[i*nh+j]=c;
+  }
+  const build=(w,h)=>{const out=[];const rec=(i,j,ox,oy)=>{const c=ch[i*nh+j];if(!f[i*nh+j])return;
+      if(c<0){const pc=pcs[-c-1];out.push({z:ox,y:oy,dz:pc[0],dy:pc[1]});return}
+      if(c<10000){const x=ws[c];rec(c,j,ox,oy);rec(wi[ws[i]-x],j,ox+x,oy)}else{const y=hs[c-10000];rec(i,c-10000,ox,oy);rec(i,hi[hs[j]-y],ox,oy+y)}};
+    rec(wi[w],hi[h],0,0);
+    out.sort((a,b)=>a.y-b.y||a.z-b.z);
+    for(const r of out){let m=0;for(const o of out){if(o===r||o.y>=r.y)continue;if(o.z<r.z+r.dz&&o.z+o.dz>r.z&&o.y+o.dy>m&&o.y+o.dy<=r.y)m=o.y+o.dy}r.y=m}
+    return out};
+  return {ws,count:w=>f[wi[w]*nh+hi[H]],build};
+}
+function wallPlan(it,C){
+  if(!it.stack)return null;
+  const R=10,Wm=Math.floor(C.W*R+1e-6),Hm=Math.floor(C.H*R+1e-6),{l,w,h}=it,mm=v=>Math.ceil(v*R-1e-6);
+  const cand=it.rot==='any'?[[l,w,h],[w,l,h],[h,l,w]]:[[l,w,h,1],[w,l,h,1]];
+  const opts=[];
+  for(const [d,p,q,fix] of cand){if(d>C.L+E)continue;const g=guill(Wm,Hm,mm(p),mm(q),!fix);if(!g)return null;if(g.count(Wm))opts.push({d,g})}
+  if(!opts.length)return null;
+  const val=new Float64Array(Wm+1),chO=new Int16Array(Wm+1).fill(-1),chW=new Int32Array(Wm+1);
+  for(let x=1;x<=Wm;x++){val[x]=val[x-1];chO[x]=-2;
+    opts.forEach((o,k)=>{for(const ww of o.g.ws){if(!ww||ww>x)continue;const v=val[x-ww]+o.g.count(ww)/o.d;if(v>val[x]+1e-12){val[x]=v;chO[x]=k;chW[x]=ww}}})}
+  const lanes=[];let x=Wm;while(x>0){if(chO[x]===-2){x--;continue}if(chO[x]<0)break;const o=opts[chO[x]],ww=chW[x];
+    lanes.push({dx:o.d,dz:ww/R,rects:o.g.build(ww,Hm).map(r=>({z:r.z/R,y:r.y/R,dz:r.dz/R,dy:r.dy/R})),n:o.g.count(ww)});x-=ww}
+  lanes.sort((a,b)=>b.dz-a.dz);
+  return lanes.length?{lanes,used:lanes.reduce((a,l)=>a+l.dz,0),wall:1}:null;
+}
+function tubePlan(it,C,Lr,q){
+  if(Lr>2000||Lr<1)return null;
+  const R=10,mm=v=>Math.round(v*R),Wm=Math.floor(C.W*R+1e-6),Hm=Math.floor(C.H*R+1e-6);
+  const {l,w,h}=it;
+  const deps=(it.rot==='any'?[[l,w,h,1],[w,l,h,1],[h,l,w,1]]:[[l,w,h,0],[w,l,h,0]]).map(([d,p,q2,r])=>({d:mm(d),p:mm(p),q:mm(q2),r,dc:d}));
+  const dims=[...new Set(deps.flatMap(o=>o.r?[o.p,o.q]:[o.p]))],dimsH=[...new Set(deps.flatMap(o=>o.r?[o.p,o.q]:[o.q]))];
+  const norm=(Lx,ds)=>{const s=new Uint8Array(Lx+1),arr=[0];s[0]=1;for(let i=0;i<arr.length&&arr.length<300;i++)for(const d of ds){const v=arr[i]+d;if(v<=Lx&&!s[v]){s[v]=1;arr.push(v)}}return arr.sort((x,y)=>x-y)};
+  const ws=norm(Wm,dims),hs=norm(Hm,dimsH);
+  if(ws.length>=300||hs.length>=300||ws.length*hs.length>25000)return null;
+  const mk=(arr,Lx)=>{const m=new Int16Array(Lx+1);let k=0;for(let v=0;v<=Lx;v++){while(k+1<arr.length&&arr[k+1]<=v)k++;m[v]=k}return m};
+  const wi=mk(ws,Wm),hi=mk(hs,Hm),nw=ws.length,nh=hs.length,N=nw*nh;
+  const two=deps.map(o=>{const pcs=o.r&&o.p!==o.q?[[o.p,o.q],[o.q,o.p]]:[[o.p,o.q]];const f=new Int32Array(N),ch=new Int32Array(N);
+    for(let i=1;i<nw;i++)for(let j=1;j<nh;j++){const W2=ws[i],H2=hs[j];let b=0,c=0;pcs.forEach((pc,k)=>{if(!b&&pc[0]<=W2&&pc[1]<=H2){b=1;c=-(k+1)}});
+      for(let a=1;a<nw&&ws[a]*2<=W2;a++){const v=f[a*nh+j]+f[wi[W2-ws[a]]*nh+j];if(v>b){b=v;c=a}}
+      for(let a=1;a<nh&&hs[a]*2<=H2;a++){const v=f[i*nh+a]+f[i*nh+hi[H2-hs[a]]];if(v>b){b=v;c=10000+a}}
+      f[i*nh+j]=b;ch[i*nh+j]=c}
+    return {f,ch,pcs}});
+  const cnt=(k,i,j)=>two[k].f[i*nh+j];
+  function solve(L){
+    const Lm=Math.floor(L*R+1e-6),D=deps.map(o=>o.d),combos=[];
+    const mn=Math.min(...D);const rec=(k,used,arr)=>{if(combos.length>20000)return;if(k===D.length-1){const n=Math.floor((Lm-used)/D[k]);if(Lm-used-n*D[k]<mn)combos.push([...arr,n]);return}for(let n=0;used+n*D[k]<=Lm;n++)rec(k+1,used+n*D[k],[...arr,n])};rec(0,0,[]);
+    const G=new Int32Array(N),gc=new Int32Array(N);
+    for(let i=1;i<nw;i++)for(let j=1;j<nh;j++){
+      let b=0,c=0;const n=deps.map((_,k)=>cnt(k,i,j));
+      if(n.some(x=>x))combos.forEach((cb,ci)=>{let v=0;for(let k=0;k<cb.length;k++)v+=cb[k]*n[k];if(v>b){b=v;c=-(ci+1)}});
+      const W2=ws[i],H2=hs[j];
+      for(let a=1;a<nw&&ws[a]*2<=W2;a++){const v=G[a*nh+j]+G[wi[W2-ws[a]]*nh+j];if(v>b){b=v;c=a}}
+      for(let a=1;a<nh&&hs[a]*2<=H2;a++){const v=G[i*nh+a]+G[i*nh+hi[H2-hs[a]]];if(v>b){b=v;c=10000+a}}
+      G[i*nh+j]=b;gc[i*nh+j]=c}
+    return {count:G[N-1],G,gc,combos};
+  }
+  let S=solve(Lr);if(!S.count)return null;
+  let Lu=Lr;
+  const qq=Math.ceil(q*1.02)+2;if(qq<S.count){let lo=0,hi2=Lr;while(hi2-lo>4){const m=(lo+hi2)/2,s=solve(m);if(s.count>=qq){hi2=m;S=s}else lo=m}Lu=hi2;if(S.count<qq)S=solve(Lu)}
+  // reconstruct
+  const out=[],blocks=[];
+  const b2=(k,i,j,oz,oy,acc)=>{const t=two[k],c=t.ch[i*nh+j];if(!t.f[i*nh+j])return;if(c<0){const pc=t.pcs[-c-1];acc.push({z:oz,y:oy,dz:pc[0],dy:pc[1]});return}
+    if(c<10000){const x=ws[c];b2(k,c,j,oz,oy,acc);b2(k,wi[ws[i]-x],j,oz+x,oy,acc)}else{const y=hs[c-10000];b2(k,i,c-10000,oz,oy,acc);b2(k,i,hi[hs[j]-y],oz,oy+y,acc)}};
+  const rec=(i,j,oz,oy)=>{const c=S.gc[i*nh+j];if(!S.G[i*nh+j])return;
+    if(c<0){const cb=S.combos[-c-1];let x=0;blocks.push({w:ws[i]/R,h:hs[j]/R,k:cb});
+      cb.forEach((n,k)=>{if(!n)return;const acc=[];b2(k,i,j,0,0,acc);for(let s=0;s<n;s++){for(const r of acc)out.push({x:x/R,y:(oy+r.y)/R,z:(oz+r.z)/R,dx:deps[k].d/R,dy:r.dy/R,dz:r.dz/R});x+=deps[k].d}});return}
+    if(c<10000){const x=ws[c];rec(c,j,oz,oy);rec(wi[ws[i]-x],j,oz+x,oy)}else{const y=hs[c-10000];rec(i,c-10000,oz,oy);rec(i,hi[hs[j]-y],oz,oy+y)}};
+  rec(nw-1,nh-1,0,0);
+  // gravity: drop each carton onto the highest top beneath it
+  out.sort((a,b)=>a.y-b.y);
+  for(let n=0;n<out.length;n++){const r=out[n];let m=0;for(let k=0;k<n;k++){const o=out[k];if(o.x<r.x+r.dx-.01&&o.x+o.dx>r.x+.01&&o.z<r.z+r.dz-.01&&o.z+o.dz>r.z+.01){const t=o.y+o.dy;if(t<=r.y+.01&&t>m)m=t}}r.y=m}
+  return {cartons:out,blocks,deps:deps.map(o=>o.dc),count:S.count,L:Lu};
+}
+
+
+function pack(items,C,mode,probe){
+  const SUP=C.sup==null?.7:C.sup;
+  let pts=[{x:0,y:0,z:0}],dirty=false,front=0,stamp=0;const P=[],left=[],pat={},G=[],BS=25;let kg=0,overW=0;
+  const ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
+  const okW=it=>kg+it.kg<=C.maxKg+1e-6;
+  const near=(x1,x2,cb)=>{stamp++;const a=Math.max(0,Math.floor(x1/BS)),z=Math.floor(x2/BS);for(let i=a;i<=z;i++){const arr=G[i];if(!arr)continue;for(const o of arr){if(o._s===stamp)continue;o._s=stamp;if(cb(o))return true}}return false};
+  const hit=(x,y,z,dx,dy,dz)=>near(x+E,x+dx-E,b=>x<b.x+b.dx-E&&x+dx>b.x+E&&y<b.y+b.dy-E&&y+dy>b.y+E&&z<b.z+b.dz-E&&z+dz>b.z+E);
+  const sup=(x,y,z,dx,dz)=>{if(y<=E)return true;let a=0,bad=false;near(x+E,x+dx-E,b=>{if(Math.abs(b.y+b.dy-y)>E)return false;const ox=ov(x,x+dx,b.x,b.x+b.dx),oz=ov(z,z+dz,b.z,b.z+b.dz);if(ox>E&&oz>E){if(!b.stack){bad=true;return true}a+=ox*oz}return false});return !bad&&a>=SUP*dx*dz-1e-6};
+  function find(it,limX){
+    const os=orients(it);let best=null;
+    if(dirty){pts.sort((a,b)=>a.x-b.x||a.y-b.y||a.z-b.z);dirty=false}
+    const lx=Math.min(C.L,limX)+E;
+    for(const p0 of pts){
+      if(best&&p0.x>best.x+E)break;
+      for(const [dx,dz,dy] of os){
+        if(p0.x+dx>lx||p0.y+dy>C.H+E||p0.z+dz>C.W+E)continue;
+        if(hit(p0.x,p0.y,p0.z,dx,dy,dz))continue;
+        const p={x:p0.x,y:p0.y,z:p0.z};
+        for(let k=0;k<8;k++){let my=0,mz=0;near(p.x+E,p.x+dx-E,b=>{if(!(p.x<b.x+b.dx-E&&p.x+dx>b.x+E))return false;
+          if(p.z<b.z+b.dz-E&&p.z+dz>b.z+E){const t=b.y+b.dy;if(t<=p.y+E&&t>my)my=t}
+          if(p.y<b.y+b.dy-E&&p.y+dy>b.y+E){const t=b.z+b.dz;if(t<=p.z+E&&t>mz)mz=t}return false});
+          if(my<p.y-E)p.y=my;else if(mz<p.z-E)p.z=mz;else break}
+        if(best&&Math.abs(p.x-best.x)<=E&&(p.y>best.y+E||(Math.abs(p.y-best.y)<=E&&(p.z>best.z+E||(Math.abs(p.z-best.z)<=E&&dx>=best.dx)))))continue;
+        if(!sup(p.x,p.y,p.z,dx,dz))continue;
+        best={x:p.x,y:p.y,z:p.z,dx,dy,dz};
+      }
+    }
+    return best;
+  }
+  function prj(q,ax){
+    let m=0;const inY=o=>q.y>=o.y-E&&q.y<o.y+o.dy-E,inZ=o=>q.z>=o.z-E&&q.z<o.z+o.dz-E,inX=o=>q.x>=o.x-E&&q.x<o.x+o.dx-E;
+    if(ax==='x'){for(let i=Math.floor(q.x/BS);i>=0;i--){const arr=G[i];if(arr)for(const o of arr){if(inY(o)&&inZ(o)){const t=o.x+o.dx;if(t<=q.x+E&&t>m)m=t}}if(m>=i*BS)break}}
+    else near(q.x,q.x,o=>{if(inX(o)&&(ax==='y'?inZ(o):inY(o))){const t=o[ax]+o['d'+ax];if(t<=q[ax]+E&&t>m)m=t}return false});
+    return {...q,[ax]:m};
+  }
+  function add(it,q){
+    const b={pi:it.pi,x:q.x,y:q.y,z:q.z,dx:q.dx,dy:q.dy,dz:q.dz,kg:it.kg,stack:it.stack,ph:q.ph,_s:0};
+    P.push(b);kg+=it.kg;front=Math.max(front,b.x+b.dx);
+    for(let i=Math.floor(b.x/BS),e=Math.floor((b.x+b.dx-E)/BS);i<=e;i++)(G[i]||(G[i]=[])).push(b);
+    for(const q of [{x:b.x+b.dx,y:b.y,z:b.z},{x:b.x,y:b.y+b.dy,z:b.z},{x:b.x,y:b.y,z:b.z+b.dz}]){pts.push(q);for(const ax of ['x','y','z']){const r=prj(q,ax);if(r[ax]<q[ax]-E)pts.push(r)}}
+    const seen=new Set();
+    pts=pts.filter(p=>{
+      if(p.x>=C.L-E||p.y>=C.H-E||p.z>=C.W-E)return false;
+      if(p.x>=b.x-E&&p.x<b.x+b.dx-E&&p.y>=b.y-E&&p.y<b.y+b.dy-E&&p.z>=b.z-E&&p.z<b.z+b.dz-E)return false;
+      const k=Math.round(p.x*10)*1e8+Math.round(p.y*10)*1e4+Math.round(p.z*10);if(seen.has(k))return false;seen.add(k);return true});
+    dirty=true;
+  }
+  const groups=[];items.forEach(it=>{const g=groups[groups.length-1];if(g&&g.key===it.key)g.list.push(it);else groups.push({key:it.key,pi:it.pi,list:[it]})});
+  for(const g of groups){
+    const q=g.list.slice();
+    if(mode!=='free'){
+      const fr=front;
+      while(fr>0&&q.length&&okW(q[0])){const b=find(q[0],fr);if(!b)break;b.ph=1;add(q.shift(),b)}
+      let tubeUsed=false;const tp=q.length&&q[0].stack&&front<C.L-E?tubePlan(q[0],C,C.L-front,q.length):null;
+      if(tp){
+        const x0=front;let take=tp.cartons.map(c=>({...c,x:c.x+x0}));
+        for(let rd=0;rd<6;rd++){const keep=take.filter(a=>{if(a.y<=E)return true;let s2=0;for(const b of take){if(b===a||Math.abs(b.y+b.dy-a.y)>E)continue;const ox=ov(a.x,a.x+a.dx,b.x,b.x+b.dx),oz=ov(a.z,a.z+a.dz,b.z,b.z+b.dz);if(ox>E&&oz>E)s2+=ox*oz}return s2>=SUP*a.dx*a.dz-1e-6});if(keep.length===take.length)break;take=keep}
+        take.sort((a,b)=>a.x-b.x||a.y-b.y||a.z-b.z);take=take.slice(0,q.length);
+        const wp=wallPlan(q[0],C),La=C.L-front;
+        const wEst=wp?Math.min(q.length,wp.lanes.reduce((a,l)=>a+Math.floor((La+E)/l.dx)*(l.rects?l.rects.length:l.n*(l.c||1)),0)):0;
+        if(take.length>wEst||(C.pref==='tube'&&take.length>=wEst)){
+          pat[g.pi]={tube:1,blocks:tp.blocks,deps:tp.deps,count:take.length,L:tp.L};
+          for(const c of take){if(!q.length||!okW(q[0]))break;if(hit(c.x,c.y,c.z,c.dx,c.dy,c.dz))continue;add(q.shift(),{...c,ph:2})}
+          tubeUsed=true;
+        }
+      }
+      const plan=!tubeUsed&&q.length?(wallPlan(q[0],C)||lanePlan(q[0],C)):null;
+      if(plan){
+        pat[g.pi]=plan;const ln=[];let z=0;
+        plan.lanes.forEach(l=>{const cnt=l.c||1;for(let k=0;k<cnt;k++){const rects=l.rects||Array.from({length:l.n},(_,j)=>({z:0,y:j*l.dy,dz:l.dz,dy:l.dy}));
+          const top=rects.reduce((m,r)=>Math.max(m,r.y+r.dy),0);let x0=0;for(const b of P)if(b.z<z+l.dz-E&&b.z+b.dz>z+E&&b.y<top-E&&b.x+b.dx>x0)x0=b.x+b.dx;ln.push({dx:l.dx,dz:l.dz,rects,x:x0,z});z+=l.dz}});
+        rows:while(q.length){
+          let L=null;for(const l of ln)if(l.x+l.dx<=C.L+E&&(!L||l.x<L.x-E))L=l;
+          if(!L)break;
+          for(const r of L.rects){if(!q.length)break;if(!okW(q[0]))break rows;
+            const x=L.x,y=r.y,zz=L.z+r.z;if(hit(x,y,zz,L.dx,r.dy,r.dz)||!sup(x,y,zz,L.dx,r.dz))continue;
+            add(q.shift(),{x,y,z:zz,dx:L.dx,dy:r.dy,dz:r.dz,ph:2})}
+          L.x+=L.dx;
+        }
+      }
+    }
+    while(q.length){
+      if(!okW(q[0])){overW+=q.length;left.push(...q);break}
+      const b=find(q[0],Infinity);if(!b){left.push(...q);break}
+      b.ph=3;add(q.shift(),b);
+    }
+  }
+  if(left.length){const rest=left.splice(0).sort((a,b)=>a.l*a.w*a.h-b.l*b.w*b.h);const bad=new Set();overW=0;
+    for(const it of rest){if(bad.has(it.key)){left.push(it);continue}if(!okW(it)){overW++;left.push(it);continue}const b=find(it,Infinity);if(!b){bad.add(it.key);left.push(it);continue}b.ph=4;add(it,b)}}
+  let room=null;
+  if(probe){room={};for(const t of probe){const sP=P.length,sPts=pts.slice(),sG=G.map(a=>a.slice()),sKg=kg,sF=front;let n=0;
+    while(n<400&&okW(t)){const b=find(t,Infinity);if(!b)break;add(t,b);n++}
+    room[t.pi]=n;P.length=sP;pts=sPts;G.length=0;sG.forEach((a,i)=>{G[i]=a});kg=sKg;front=sF;dirty=true}}
+  P.forEach(b=>delete b._s);
+  return {placed:P,left,kg,overW,pat,room};
+}
+const ORD={vol:'largest cartons first',list:'your product order',eff:'best-fitting sizes first',effr:'best-fitting sizes last',h:'tallest cartons first'};
+function sorter(items,C,o){
+  const vol=a=>a.l*a.w*a.h,ns=a=>a.stack?1:0,eff={};
+  if(o==='eff'||o==='effr')items.forEach(it=>{if(eff[it.key]==null){const p=it.stack?wallPlan(it,C):null;eff[it.key]=p?p.lanes.reduce((a,l)=>a+l.n/l.dx,0)*vol(it)/(C.W*C.H):0}});
+  const f={vol:(a,b)=>vol(b)-vol(a),list:(a,b)=>0,eff:(a,b)=>eff[b.key]-eff[a.key],effr:(a,b)=>eff[a.key]-eff[b.key],h:(a,b)=>Math.max(b.l,b.w,b.h)-Math.max(a.l,a.w,a.h)||vol(b)-vol(a)}[o];
+  return items.slice().sort((a,b)=>(a.last?1:0)-(b.last?1:0)||ns(a)-ns(b)||f(a,b)||a.pi-b.pi);
+}
+function job(d,prog){
+  const {items,C,mode,presets}=d,tpl=[],seenK=new Set();
+  items.forEach(it=>{if(!seenK.has(it.pi)){seenK.add(it.pi);tpl.push(it)}});
+  const volOf=r=>r.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0);
+  let res,how,bo=null;
+  if(mode==='free'){res=pack(sorter(items,C,'vol'),C,'free',tpl);how='box by box'}
+  else{const os=mode==='list'?['list']:Object.keys(ORD),tries=[];os.forEach(o=>['auto','tube'].forEach(pf=>tries.push([o,pf])));
+    let bv=-1;
+    for(let i=0;i<tries.length;i++){const [o,pf]=tries[i];prog('Trying loading plan '+(i+1)+' of '+tries.length);const r=pack(sorter(items,C,o),{...C,pref:pf},'rows');const v=volOf(r);if(v>bv+1e-6){bv=v;bo=tries[i]}if(!r.left.length)break}
+    res=pack(sorter(items,C,bo[0]),{...C,pref:bo[1]},'rows',tpl);
+    if(!res.left.length&&res.room){const ks=Object.keys(res.room).filter(k=>res.room[k]>0);ks.forEach((k,j)=>{const t=tpl.find(x=>x.pi==k);let n=res.room[k],ok=0;
+      prog('Checking top-up room '+(j+1)+' of '+ks.length);
+      for(let it=0;it<6&&n>ok;it++){const add=Array.from({length:n},()=>({...t})),r=pack(sorter(items.concat(add),C,bo[0]),{...C,pref:bo[1]},'rows');
+        if(!r.left.length){ok=n;break}n=Math.max(ok,n-Math.max(1,r.left.length))}
+      res.room[k]=ok})}
+    how=mode==='list'?ORD.list:'fullest of '+os.length+' loading orders: '+ORD[bo[0]]}
+  const tooBig=[];
+  res.left.forEach(it=>{if(!tooBig.includes(it.pi)&&!orients(it).some(([dx,dz,dy])=>dz<=C.W+E&&dy<=C.H+E))tooBig.push(it.pi)});
+  const ovr=pack(sorter(res.left.filter(it=>!tooBig.includes(it.pi)),C,'vol'),{L:1e7,W:C.W,H:C.H,maxKg:Infinity,sup:C.sup},mode==='free'?'free':'rows');
+  const extra=ovr.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
+  prog('Checking other container sizes');
+  let sugg=null;
+  if(items.length){const same=p=>Math.abs(p.L-C.L)<.5&&Math.abs(p.W-C.W)<.5&&Math.abs(p.H-C.H)<.5&&p.maxKg>=C.maxKg-1;
+    const vt=[['vol','auto'],['vol','tube']];if(bo&&!vt.some(v=>v[0]===bo[0]&&v[1]===bo[1]))vt.unshift(bo);
+    for(const p0 of presets){const p={...p0,sup:C.sup};
+      if(same(p)&&mode!=='free'){if(!res.left.length){sugg={k:p.k};break}continue}
+      if(vt.some(([o,pf])=>!pack(sorter(items,p,o),{...p,pref:pf},'rows').left.length)){sugg={k:p.k};break}}
+    if(!sugg){const p={...presets[presets.length-1],sup:C.sup};let rest=items,n=0;while(rest.length&&n<40){const r=pack(sorter(rest,p,'vol'),p,'rows');if(!r.placed.length)break;rest=r.left;n++}sugg={n,k:p.k,fail:rest.length>0}}}
+  return {res,ovr:{placed:ovr.placed},extra,tooBig,sugg,how};
+}
+function expand(){
+  const f=UF[S.unit],g=WF[S.wunit],out=[];let capped=false;
+  S.items.forEach((it,i)=>{
+    const l=num(it.l)*f,w=num(it.w)*f,h=num(it.h)*f;let q=Math.floor(num(it.q));
+    if(!l||!w||!h||!q)return;
+    if(out.length+q>4000){q=Math.max(0,4000-out.length);capped=true}
+    const last=!!it.last,key=i+'|'+l+'|'+w+'|'+h+'|'+it.rot+'|'+it.stack+'|'+last;
+    for(let k=0;k<q;k++)out.push({pi:i,key,l,w,h,kg:num(it.kg)*g,rot:it.rot,stack:!!it.stack,last});
+  });
+  out.sort((a,b)=>(a.stack===b.stack?0:a.stack?1:-1)||(b.l*b.w*b.h)-(a.l*a.w*a.h)||a.pi-b.pi);
+  return {items:out,capped};
+}
+const contCm=()=>{const f=UF[S.unit],g=WF[S.wunit],sp=parseFloat(S.minSup);return {L:num(S.C.L)*f,W:num(S.C.W)*f,H:num(S.C.H)*f,maxKg:num(S.C.kg)*g||Infinity,sup:isFinite(sp)?Math.min(Math.max(sp,0),100)/100:.6}};
+
+/* ---------- 3D ---------- */
+const vp=$('vp');let R3=null;
+function init3D(){
+  if(!window.THREE||!THREE.OrbitControls){$('msg').textContent='The 3D view could not load. The load plan below is still calculated.';return}
+  $('msg').remove();
+  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));vp.prepend(renderer.domElement);
+  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(38,1,.05,500);
+  const ctl=new THREE.OrbitControls(camera,renderer.domElement);ctl.enableDamping=true;ctl.addEventListener('start',()=>{if(R3)R3.moved=true});ctl.maxPolarAngle=Math.PI*.495;
+  scene.add(new THREE.HemisphereLight(0xffffff,0x8899aa,.75));
+  const sun=new THREE.DirectionalLight(0xffffff,.65);sun.position.set(6,12,9);scene.add(sun);
+  const box=new THREE.BoxGeometry(1,1,1),edges=new THREE.EdgesGeometry(box);
+  const groups={c:new THREE.Group(),b:new THREE.Group(),o:new THREE.Group()};
+  Object.values(groups).forEach(g=>scene.add(g));
+  R3={renderer,scene,camera,ctl,box,edges,groups,list:[],olist:[],mats:[],fitKey:''};
+  new ResizeObserver(()=>{const w=vp.clientWidth,h=vp.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/Math.max(h,1);camera.updateProjectionMatrix();if(R3&&!R3.moved)setView(curView)}).observe(vp);
+  const loop=()=>{ctl.update();renderer.render(scene,camera);requestAnimationFrame(loop)};loop();
+  const ray=new THREE.Raycaster(),m=new THREE.Vector2(),tip=$('tip');
+  renderer.domElement.addEventListener('pointermove',e=>{
+    const r=vp.getBoundingClientRect();m.x=(e.clientX-r.left)/r.width*2-1;m.y=-(e.clientY-r.top)/r.height*2+1;
+    ray.setFromCamera(m,camera);
+    const hit=ray.intersectObjects([R3.im,R3.om].filter(o=>o&&o.visible&&o.count))[0];
+    if(!hit||hit.instanceId==null){tip.style.display='none';return}
+    const over=hit.object===R3.om,b0=(over?R3.olist:R3.list)[hit.instanceId];if(!b0){tip.style.display='none';return}
+    const d={...b0,over,n:hit.instanceId+1},it=S.items[d.pi]||{},f=UF[S.unit],u=S.unit;
+    tip.innerHTML='<b>'+esc(it.name||'Product')+'</b><br>'+[d.dx,d.dz,d.dy].map(v=>rnd(v/f,u)).join(' × ')+' '+u+'<br>'+(d.over?'<span class="bad">Won\'t fit — overflow</span>':'Loading step '+d.n+(d.ph===1?', fills the previous row':d.ph===3?', fitted into a gap':''));
+    tip.style.display='block';
+    tip.style.left=Math.min(e.clientX-r.left+14,r.width-200)+'px';tip.style.top=Math.max(e.clientY-r.top-60,4)+'px';
+  });
+  renderer.domElement.addEventListener('pointerleave',()=>tip.style.display='none');
+}
+function clearG(g){while(g.children.length){const c=g.children.pop();if(c.geometry&&c.geometry!==R3.box&&c.geometry!==R3.edges)c.geometry.dispose();if(c.isInstancedMesh)c.dispose()}}
+function build3D(C,res,ovr,extra){
+  if(!R3)return;
+  const s=.01,{groups:G,box,edges}=R3;R3.mats.forEach(m=>m.dispose());R3.mats=[];
+  const mat=o=>{const m=o.isLine?new THREE.LineBasicMaterial(o.p):new THREE.MeshLambertMaterial(o.p);R3.mats.push(m);return m};
+  clearG(G.c);clearG(G.b);clearG(G.o);
+  const L=C.L*s,W=C.W*s,H=C.H*s;
+  const floor=new THREE.Mesh(box,mat({p:{color:0x7a5a3c}}));floor.scale.set(L,.05,W);floor.position.set(L/2,-.025,W/2);G.c.add(floor);
+  const wallM=mat({p:{color:0x3d6f93,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide}});
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(W,H),wallM);back.rotation.y=Math.PI/2;back.position.set(0,H/2,W/2);G.c.add(back);
+  const side=new THREE.Mesh(new THREE.PlaneGeometry(L,H),wallM);side.position.set(L/2,H/2,0);G.c.add(side);
+  const frame=new THREE.LineSegments(edges,mat({isLine:1,p:{color:0x6f8ea6}}));frame.scale.set(L,H,W);frame.position.set(L/2,H/2,W/2);G.c.add(frame);
+  const door=new THREE.Mesh(box,mat({p:{color:0xf26b1d}}));door.scale.set(.03,H,.06);door.position.set(L,H/2,0);G.c.add(door);
+  const door2=door.clone();door2.position.z=W;G.c.add(door2);
+  const EI=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+  const edgeLines=(list,ox,m)=>{const pos=new Float32Array(Math.max(list.length,1)*72);let k=0;
+    for(const b of list){const x0=ox+b.x*s,x1=ox+(b.x+b.dx)*s,y0=b.y*s,y1=(b.y+b.dy)*s,z0=b.z*s,z1=(b.z+b.dz)*s;
+      const c=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+      for(const [a,e] of EI){pos.set(c[a],k);pos.set(c[e],k+3);k+=6}}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));return new THREE.LineSegments(g,m)};
+  const inst=(list,m,ox)=>{const im=new THREE.InstancedMesh(box,m,Math.max(list.length,1)),m4=new THREE.Matrix4(),col=new THREE.Color(),g2=.004;
+    list.forEach((b,i)=>{m4.makeScale(Math.max(b.dx*s-g2,.001),Math.max(b.dy*s-g2,.001),Math.max(b.dz*s-g2,.001));m4.setPosition(ox+(b.x+b.dx/2)*s,(b.y+b.dy/2)*s,(b.z+b.dz/2)*s);im.setMatrixAt(i,m4);col.set((S.items[b.pi]||{}).color||'#888888');im.setColorAt(i,col)});
+    im.count=list.length;im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;return im};
+  const em=mat({isLine:1,p:{color:0x1b2730,transparent:true,opacity:.55}}),emo=mat({isLine:1,p:{color:0xe0203a}});
+  R3.list=res.placed;R3.im=inst(res.placed,mat({p:{color:0xffffff}}),0);R3.eg=edgeLines(res.placed,0,em);G.b.add(R3.im,R3.eg);
+  const gap=.8,ox=L+gap;
+  R3.olist=ovr.placed;R3.om=inst(ovr.placed,mat({p:{color:0xffffff,transparent:true,opacity:.5}}),ox);G.o.add(R3.om,edgeLines(ovr.placed,ox,emo));
+  if(extra>0){const z=new THREE.LineSegments(edges,emo);z.scale.set(extra*s,H,W);z.position.set(ox+extra*s/2,H/2,W/2);G.o.add(z)}
+  const span=L+(extra>0?gap+extra*s:0);
+  const grid=new THREE.GridHelper(Math.ceil(span+6),Math.ceil(span+6),0x8899a6,0x8899a6);grid.material.transparent=true;grid.material.opacity=.25;R3.mats.push(grid.material);
+  grid.position.set(span/2,-.051,W/2);G.c.add(grid);
+  const key=[L,W,H,span].map(v=>typeof v==='number'?v.toFixed(2):v).join();
+  R3.dims={span,W,H};
+  if(key!==R3.fitKey){R3.fitKey=key;R3.moved=false;setView(curView)}
+  showSeq(+$('seq').value);
+}
+let curView='iso';
+function setView(v){
+  curView=v;document.querySelectorAll('#tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
+  if(!R3||!R3.dims)return;
+  const {span,W,H}=R3.dims,cam=R3.camera,t=new THREE.Vector3(span/2,H/2,W/2);
+  const dir={iso:[.75,.75,1.1],door:[1,.25,0.02],top:[0,1,0.04],side:[0,.15,1]}[v];
+  const d=new THREE.Vector3(...dir).normalize();
+  const rad=.5*Math.hypot(span,W,H),vf=cam.fov*Math.PI/360,hf=Math.atan(Math.tan(vf)*cam.aspect);
+  const fit=rad/Math.sin(Math.min(vf,hf))*(v==='iso'?.92:v==='door'?.75:v==='top'?.95:.8);
+  cam.position.copy(t).addScaledVector(d,fit);R3.ctl.target.copy(t);cam.updateProjectionMatrix();
+}
+function showSeq(n){
+  if(R3&&R3.im){const N0=R3.list.length,k=Math.min(n,N0);R3.im.count=k;R3.eg.geometry.setDrawRange(0,k*24);R3.groups.o.visible=n>=N0}
+  const N=+$('seq').max;$('seqL').textContent=N?(n>=N?'All '+N+' placed':'Step '+n+' of '+N):'Nothing loaded';
+}
+
+/* ---------- UI ---------- */
+$('preset').innerHTML=Object.entries(PRE).map(([k,p])=>'<option value="'+k+'">'+p.n+'</option>').join('')+'<option value="custom">Custom size</option>';
+function fillContainer(){
+  $('preset').value=S.preset in PRE?S.preset:'custom';$('unit').value=S.unit;$('wunit').value=S.wunit;
+  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;
+  $('unitNote').textContent='Length × width × height in '+S.unit+', weight per unit in '+S.wunit;
+}
+function cardHTML(it,i){
+  const f=(k,lab)=>'<label>'+lab+'<input type="number" step="any" min="0" id="p'+i+k+'" data-i="'+i+'" data-k="'+k+'" value="'+esc(it[k])+'"></label>';
+  return '<div class="card'+(it.last?' lastc':'')+'"><div class="h"><input type="color" aria-label="Colour" data-i="'+i+'" data-k="color" value="'+esc(it.color)+'"><input type="text" id="p'+i+'name" aria-label="Product name" data-i="'+i+'" data-k="name" value="'+esc(it.name)+'"><button type="button" data-save="'+i+'" class="lsave">Save</button><button type="button" data-del="'+i+'" aria-label="Remove product">Remove</button></div>'+
+  '<div class="dims">'+f('l','Length')+f('w','Width')+f('h','Height')+f('q','Quantity')+f('kg','Weight')+'</div>'+
+  '<div class="opts"><select data-i="'+i+'" data-k="rot" aria-label="Orientation"><option value="any"'+(it.rot==='any'?' selected':'')+'>Any side down</option><option value="upright"'+(it.rot==='upright'?' selected':'')+'>This side up</option></select>'+
+  '<label><input type="checkbox" data-i="'+i+'" data-k="stack"'+(it.stack?' checked':'')+'>Can carry load on top</label><label title="Loaded after all other products, so any shortfall comes from this one"><input type="checkbox" data-i="'+i+'" data-k="last"'+(it.last?' checked':'')+'>Load last, cut short if needed</label><span class="res" id="res'+i+'"></span></div><p class="rowp" id="rp'+i+'"></p></div>';
+}
+function renderCards(){$('cards').innerHTML=S.items.length?S.items.map(cardHTML).join(''):'<p class="note">No products yet. Add one to start planning.</p>'}
+let tmr=0,lastEdit=0;
+const later=()=>{clearTimeout(tmr);tmr=setTimeout(calc,250)};
+$('cards').addEventListener('input',e=>{
+  const t=e.target,i=+t.dataset.i,k=t.dataset.k;if(!k||!S.items[i])return;
+  if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();
+  S.items[i][k]=t.type==='checkbox'?t.checked:t.value;
+  if(k==='last'){if(t.checked)S.items.forEach((x,j)=>{if(j!==i)x.last=false});document.querySelectorAll('#cards [data-k=last]').forEach(c=>{const j=+c.dataset.i;c.checked=!!S.items[j].last;c.closest('.card').classList.toggle('lastc',c.checked)})}
+  save();later();
+});
+$('cards').addEventListener('click',e=>{const fq=e.target.dataset.fit;if(fq!=null&&S.items[+fq]){snap();S.items[+fq].q=+e.target.dataset.n;const qi=$('p'+fq+'q');if(qi)qi.value=S.items[+fq].q;save();calc();return}
+  const tp=e.target.dataset.top;if(tp!=null&&S.items[+tp]){snap();const it=S.items[+tp];it.q=Math.floor(num(it.q))+(+e.target.dataset.n);const qi=$('p'+tp+'q');if(qi)qi.value=it.q;save();calc();return}
+  const d=e.target.dataset.del;if(d==null)return;snap();S.items.splice(+d,1);save();renderCards();calc()});
+$('add').onclick=()=>{snap();const i=S.items.length,f=1/UF[S.unit];S.items.push({name:'Product '+(i+1),l:rnd(50*f,S.unit),w:rnd(40*f,S.unit),h:rnd(30*f,S.unit),q:10,kg:S.wunit==='lb'?22:10,rot:'any',stack:true,color:COLS[i%COLS.length]});save();renderCards();calc();const n=$('p'+i+'name');if(n){n.focus();n.select()}};
+$('undo').onclick=()=>{if(!hist.length)return;S=JSON.parse(hist.pop());$('undo').disabled=!hist.length;save();fillContainer();renderCards();calc()};
+$('reset').onclick=()=>{snap();S=SAMPLE();save();fillContainer();renderCards();calc()};
+$('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){const p=PRE[k],f=UF[S.unit],g=WF[S.wunit];S.C={L:rnd(p.L/f,S.unit),W:rnd(p.W/f,S.unit),H:rnd(p.H/f,S.unit),kg:Math.round(p.kg/g)}}save();fillContainer();calc()};
+['cL','cW','cH','cKg'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.C[{cL:'L',cW:'W',cH:'H',cKg:'kg'}[id]]=e.target.value;S.preset='custom';$('preset').value='custom';save();later()}));
+$('unit').onchange=e=>{setTimeout(renderLib,0);snap();const r=UF[S.unit]/UF[e.target.value];S.unit=e.target.value;
+  ['L','W','H'].forEach(k=>S.C[k]=rnd(num(S.C[k])*r,S.unit));S.items.forEach(it=>['l','w','h'].forEach(k=>it[k]=rnd(num(it[k])*r,S.unit)));save();fillContainer();renderCards();calc()};
+$('wunit').onchange=e=>{setTimeout(renderLib,0);snap();const r=WF[S.wunit]/WF[e.target.value];S.wunit=e.target.value;S.C.kg=Math.round(num(S.C.kg)*r);S.items.forEach(it=>it.kg=Math.round(num(it.kg)*r*100)/100);save();fillContainer();renderCards();calc()};
+$('mode').onchange=e=>{snap();S.mode=e.target.value;save();calc()};
+$('target').addEventListener('input',e=>{S.target=e.target.value;save();if(last)later()});
+$('minSup').addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.minSup=e.target.value;save();later()});
+$('tools').addEventListener('click',e=>{const v=e.target.dataset.v;if(v){if(R3)R3.moved=false;setView(v)}});
+$('seq').addEventListener('input',e=>{stopPlay();if(seqRow)showRow(+e.target.value,true);else showSeq(+e.target.value)});
+let playing=0;
+function stopPlay(){if(playing){cancelAnimationFrame(playing);playing=0;$('play').textContent=seqRow?'Play row by row':'Play loading order'}}
+$('play').onclick=()=>{
+  if(playing){stopPlay();return}
+  const sq=$('seq'),N=+sq.max;if(!N)return;let v=+sq.value>=N?0:+sq.value;const step=seqRow?1/12:Math.max(N/240,.25);
+  $('play').textContent='Pause';
+  const tick=()=>{v=Math.min(N,v+step);const k=Math.floor(v);if(seqRow)showRow(Math.max(1,k),true);else{sq.value=k;showSeq(k)}if(v<N)playing=requestAnimationFrame(tick);else stopPlay()};tick();
+};
+
+function rowText(i,res,short){
+  const it=S.items[i],f=UF[S.unit],u=S.unit;if(!it)return'';
+  const fill=res.placed.filter(b=>b.pi===i&&b.ph===1).length,gap=res.placed.filter(b=>b.pi===i&&(b.ph===3||b.ph===4)).length;
+  const pl=res.pat[i],parts=[];
+  if(pl&&pl.tube&&S.mode!=='free'){
+    const C=ctx.C,v=num(it.l)*num(it.w)*num(it.h)*f**3,eff=pl.count*v/(C.W*C.H*pl.L)*100;
+    const used=pl.deps.map(d=>d).filter((d,k)=>pl.blocks.some(b=>b.k[k]>0)).map(d=>rnd(d/f,u));
+    const txt=pl.blocks.length+' block'+(pl.blocks.length>1?'s':'')+' across the door face, rows '+used.join(', ')+' '+u+' deep';
+    if(short)parts.push(esc(txt)+' ('+eff.toFixed(0)+'% packed)');
+    else parts.push('<b>Mixed-depth rows:</b> '+esc(txt)+'. Each block runs the length with its own mix of row depths. Packs '+eff.toFixed(1)+'% of the space it uses.');
+  }else if(pl&&S.mode!=='free'){
+    const C=ctx.C,h=num(it.h)*f,v=num(it.l)*num(it.w)*num(it.h)*f**3;let per=0;
+    const grp=[];pl.lanes.forEach(l=>{
+      let t;if(l.rects){const k=new Set(l.rects.map(r=>r.dz+'x'+r.dy)).size;per+=l.rects.length/l.dx;
+        t=rnd(l.dz/f,u)+' wide × '+rnd(l.dx/f,u)+' deep, '+l.rects.length+' cartons'+(k>1?' in '+k+' orientations':'')}
+      else{per+=l.n*l.c/l.dx;t=(l.dz>=l.dx-E?'crosswise':'lengthwise')+(Math.abs(l.dy-h)>E?' on side':'')+' ('+rnd(l.dz/f,u)+' wide, '+l.n+' high)'}
+      const c=l.c||1,g=grp.find(x=>x.t===t);if(g)g.c+=c;else grp.push({t,c})});
+    const ls=grp.map(g=>g.c+' lane'+(g.c>1?'s':'')+' '+g.t);
+    const eff=per*v/(C.W*C.H)*100;
+    if(short)parts.push(esc(ls.join(' + '))+' ('+eff.toFixed(0)+'% of face)');
+    else parts.push('<b>Row:</b> '+esc(ls.join(' + '))+'. Fills '+eff.toFixed(1)+'% of the door face.'+(eff<92?' <span class="bad">This carton size can\'t fill the face well on its own; smaller cartons loaded after it fill the gaps.</span>':''));
+  }
+  if(fill)parts.push(fill+' fill the previous row');
+  if(gap)parts.push(gap+' in gaps');
+  return parts.join(short?'; ':' · ');
+}
+let last=null,worker=null,jobId=0,busy=false,ctx=null;
+const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,maxKg:PRE[k].kg}));
+function mkWorker(){
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+    const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+    w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
+    w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
+}
+function calc(){
+  const {items,capped}=expand(),C=contCm();
+  if(!C.L||!C.W||!C.H){$('vText').textContent='Enter container size';return}
+  ctx={items,capped,C};const d={id:++jobId,items,C,mode:S.mode,presets:PRESET_LIST()};
+  $('status').textContent='Optimising the load…';document.body.classList.add('busy');
+  if(worker===null&&!calc.noW){worker=mkWorker();if(!worker)calc.noW=true}
+  if(worker){if(busy){worker.terminate();worker=mkWorker()}busy=true;worker.postMessage(d)}
+  else setTimeout(()=>{if(d.id===jobId)render(job(d,()=>{}))},20);
+}
+/* ---------- row by row ---------- */
+let ROWS=[],rowC=null,rowOn=false,rowList=[],seqRow=false;
+function makeRows(list){
+  const idx=list.map((b,i)=>i).sort((a,b)=>list[a].x-list[b].x||list[a].y-list[b].y||list[a].z-list[b].z),rows=[];let k=0;
+  while(k<idx.length){const s0=list[idx[k]].x;let d=Infinity;for(let j=k;j<idx.length&&list[idx[j]].x<=s0+E;j++)d=Math.min(d,list[idx[j]].dx);
+    const r=[];while(k<idx.length&&list[idx[k]].x<s0+d-E){r.push(idx[k]);k++}rows.push({x0:s0,ids:r})}
+  rows.forEach((r,n)=>{r.x1=r.ids.reduce((m,i)=>Math.max(m,list[i].x+list[i].dx),0);r.ids.forEach(i=>list[i]._row=n)});
+  return rows;
+}
+function renderRows(C,res){
+  rowC=C;rowList=res.placed;ROWS=makeRows(res.placed);if(R3)R3.rowEg=null;const sl=$('rowSl'),n=ROWS.length;
+  $('rowsSec').hidden=!n;if(!n){rowMode(null);return}
+  sl.max=n;if(+sl.value>n)sl.value=1;showRow(+sl.value,false);
+}
+function showRow(n,to3d){
+  const sl=$('rowSl'),N=ROWS.length;if(!N)return;n=Math.min(Math.max(1,n|0),N);sl.value=n;
+  const r=ROWS[n-1],list=rowList,C=rowC,f=UF[S.unit],u=S.unit,dim=v=>rnd(v/f,u);
+  $('rowLab').textContent='Row '+n+' of '+N;$('rowPrev').disabled=n<=1;$('rowNext').disabled=n>=N;
+  const bs=r.ids.map(i=>list[i]);
+  let g='<rect x="0" y="0" width="'+C.W+'" height="'+C.H+'" fill="none" stroke="#6f8ea6" stroke-width="1.2"/>';
+  bs.slice().sort((a,b)=>b.x-a.x).forEach(b=>{const it=S.items[b.pi]||{},X=C.W-b.z-b.dz,Y=C.H-b.y-b.dy,bk=b.x>r.x0+E;
+    g+='<rect class="c'+(bk?' bk':'')+'" x="'+X.toFixed(2)+'" y="'+Y.toFixed(2)+'" width="'+b.dz.toFixed(2)+'" height="'+b.dy.toFixed(2)+'" fill="'+esc(it.color||'#888')+'"><title>'+esc(it.name||'Product')+': '+dim(b.dz)+' wide × '+dim(b.dy)+' high, '+dim(b.dx)+' deep'+(bk?', set '+dim(b.x-r.x0)+' '+u+' further back':'')+'</title></rect>';
+    const fs=Math.min(b.dy*.32,b.dz/5.2,9);if(fs>=3.2)g+='<text x="'+(X+b.dz/2).toFixed(2)+'" y="'+(Y+b.dy/2+fs*.35).toFixed(2)+'" font-size="'+fs.toFixed(2)+'" text-anchor="middle">'+dim(b.dz)+'×'+dim(b.dy)+'</text>'});
+  const sv=$('rowSvg');sv.setAttribute('viewBox','-2 -2 '+(C.W+4)+' '+(C.H+4));sv.innerHTML=g;
+  const grp={};bs.forEach(b=>{const k=b.pi+'|'+b.dx+'|'+b.dz+'|'+b.dy;(grp[k]=grp[k]||{b,n:0}).n++});
+  const byP={};Object.values(grp).forEach(o=>(byP[o.b.pi]=byP[o.b.pi]||[]).push(o));
+  const fill=bs.reduce((a,b)=>a+b.dz*b.dy,0)/(C.W*C.H)*100;
+  let h='<p><b>'+bs.length+' carton'+(bs.length>1?'s':'')+'</b>, from '+fmtLen(r.x0)+' to '+fmtLen(r.x1)+' from the front wall. They cover '+Math.min(fill,100).toFixed(0)+'% of the door face.</p>';
+  Object.entries(byP).forEach(([pi,arr])=>{const it=S.items[pi]||{};h+='<div><b><span class="sw" style="background:'+esc(it.color||'#888')+'"></span>'+esc(it.name||'Product')+'</b>: '+arr.reduce((a,o)=>a+o.n,0)+'<ul>'+
+    arr.sort((a,b)=>b.n-a.n).map(o=>'<li>'+o.n+' × '+dim(o.b.dz)+' wide × '+dim(o.b.dy)+' high, '+dim(o.b.dx)+' deep</li>').join('')+'</ul></div>'});
+  h+='<p class="note">Sizes in '+u+': width across the container, height, and depth toward the doors. Hover a carton in the drawing for details.</p>';
+  $('rowInfo').innerHTML=h;
+  if(to3d&&!seqRow)setSeqRow(true);
+  if(seqRow){$('seq').value=n;rowMode(n)}
+}
+function setSeqRow(on){
+  seqRow=on&&ROWS.length>0;$('byRow').setAttribute('aria-pressed',seqRow);const sq=$('seq');
+  if(seqRow){sq.min=1;sq.max=ROWS.length;const n=+$('rowSl').value||1;sq.value=n;sq.setAttribute('aria-label','Row');rowMode(n)}
+  else{sq.min=0;sq.max=rowList.length;sq.value=rowList.length;sq.setAttribute('aria-label','Loading step');rowMode(null)}
+  $('play').textContent=seqRow?'Play row by row':'Play loading order';
+}
+function rowMode(n){
+  if(!R3||!R3.im)return;const im=R3.im,list=R3.list,s=.01,g2=.004,m4=new THREE.Matrix4(),col=new THREE.Color(),grey=new THREE.Color(0xb8c2c9);
+  rowOn=n!=null;
+  list.forEach((b,i)=>{const r=b._row,hide=rowOn&&r>n-1;
+    if(hide)m4.makeScale(0,0,0);else m4.makeScale(Math.max(b.dx*s-g2,.001),Math.max(b.dy*s-g2,.001),Math.max(b.dz*s-g2,.001));
+    m4.setPosition((b.x+b.dx/2)*s,(b.y+b.dy/2)*s,(b.z+b.dz/2)*s);im.setMatrixAt(i,m4);
+    col.set((S.items[b.pi]||{}).color||'#888888');if(rowOn&&r<n-1)col.lerp(grey,.7);im.setColorAt(i,col)});
+  im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;
+  if(R3.rowEg){R3.groups.b.remove(R3.rowEg);R3.rowEg.geometry.dispose();R3.rowEg=null}
+  if(rowOn){im.count=list.length;R3.eg.visible=false;R3.groups.o.visible=false;
+    const ids=ROWS[n-1].ids,pos=new Float32Array(ids.length*72);let k=0;const EI=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    ids.forEach(i=>{const b=list[i],x0=b.x*s,x1=(b.x+b.dx)*s,y0=b.y*s,y1=(b.y+b.dy)*s,z0=b.z*s,z1=(b.z+b.dz)*s,c=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];for(const [a,e] of EI){pos.set(c[a],k);pos.set(c[e],k+3);k+=6}});
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+    R3.rowEg=new THREE.LineSegments(geo,R3.eg.material);R3.groups.b.add(R3.rowEg);
+    $('seqL').textContent='Row '+n+' of '+ROWS.length}
+  else{R3.eg.visible=true;showSeq(+$('seq').value)}
+}
+$('rowSl').addEventListener('input',e=>{stopPlay();showRow(+e.target.value,true)});
+$('rowPrev').onclick=()=>{stopPlay();showRow(+$('rowSl').value-1,true)};
+$('rowNext').onclick=()=>{stopPlay();showRow(+$('rowSl').value+1,true)};
+$('byRow').onclick=()=>{stopPlay();setSeqRow(!seqRow)};
+
+function render(r){
+  const {items,capped,C}=ctx,{res,ovr,extra}=r,tooBig=new Set(r.tooBig);
+  document.body.classList.remove('busy');$('status').textContent='';
+  const total=items.length,loaded=res.placed.length,over=total-loaded;
+  const vol=res.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0),cvol=C.L*C.W*C.H;
+  const used=res.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
+  const sq=$('seq');sq.max=loaded;sq.value=loaded;
+  rowOn=false;seqRow=false;$('byRow').setAttribute('aria-pressed','false');sq.min=0;$('play').textContent='Play loading order';build3D(C,res,ovr,extra);showSeq(loaded);renderRows(C,res);
+  const vEl=$('vText');
+  const lp=S.items.findIndex(x=>x.last),lc=S.items.map(()=>0);res.placed.forEach(b=>lc[b.pi]++);
+  const short=S.items.map((x,i)=>items.filter(t=>t.pi===i).length-lc[i]);const onlyLast=over>0&&lp>=0&&short[lp]===over;
+  vEl.textContent=!total?'No cargo yet':onlyLast?over+' × '+lname(S.items[lp].name)+' cut short':over?over+' unit'+(over>1?'s':'')+" won't fit":'All '+total+' units fit';
+  vEl.className='big '+(over?'bad':total?'ok':'');
+  const vp_=vol/cvol*100,kp=C.maxKg<Infinity?res.kg/C.maxKg*100:0,tg=num(S.target)||0;
+  $('fVol').textContent=vp_.toFixed(1)+'%';$('fVol').className=tg&&vp_>=tg?'hit':'';$('mVol').style.width=Math.min(vp_,100)+'%';
+  $('tVol').style.left=Math.min(tg,100)+'%';$('tVol').hidden=!tg;$('lVol').textContent=tg?'Volume used, target '+tg+'%':'Volume used';
+  $('fKg').textContent=C.maxKg<Infinity?kp.toFixed(1)+'%':fmtKg(res.kg);$('mKg').style.width=Math.min(kp,100)+'%';
+  if(over&&extra>0){$('fLen').textContent='+'+fmtLen(extra);$('fLenL').textContent='Extra floor length needed'}
+  else{$('fLen').textContent=fmtLen(Math.max(C.L-used,0));$('fLenL').textContent='Floor left at door'}
+  const cnt=S.items.map(()=>({n:0,kg:0,v:0})),tot=S.items.map(()=>0);
+  res.placed.forEach(b=>{const c=cnt[b.pi];c.n++;c.kg+=b.kg;c.v+=b.dx*b.dy*b.dz});
+  items.forEach(it=>tot[it.pi]++);
+  const room=res.room||{};
+  S.items.forEach((it,i)=>{const el=$('res'+i);if(!el)return;const q=tot[i];el.textContent=q?(cnt[i].n===q?'All '+q+' loaded':cnt[i].n+' of '+q+' loaded'):'Check sizes';el.className='res '+(q&&cnt[i].n===q?'ok':'bad');
+    const rp=$('rp'+i);if(rp)rp.innerHTML=rowText(i,res,false)+(S.items[i].last&&short[i]>0?'<span class="fitq">'+short[i]+' stay behind <button type="button" data-fit="'+i+'" data-n="'+lc[i]+'">Set quantity to '+lc[i]+'</button></span>':'')+(over===0&&room[i]>0?'<span class="topup">Room for about '+room[i]+' more <button type="button" data-top="'+i+'" data-n="'+room[i]+'">Add '+room[i]+'</button></span>':'')});
+  $('legend').innerHTML=S.items.map((it,i)=>'<span><i style="background:'+esc(it.color)+'"></i>'+esc(it.name)+'</span>').join('')+(over?'<span><i style="background:transparent;border:2px solid var(--bad)"></i>Overflow, shown past the doors</span>':'');
+  $('tbl').tBodies[0].innerHTML=S.items.map((it,i)=>{const q=tot[i],o=q-cnt[i].n;return '<tr><td data-l="Product"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+esc(it.color)+';margin-right:6px"></i>'+esc(it.name)+'</span></td><td data-l="Size">'+[it.l,it.w,it.h].map(v=>esc(num(v))).join(' × ')+' '+S.unit+'</td><td data-l="Qty" class="n">'+q+'</td><td data-l="Loaded" class="n">'+cnt[i].n+'</td><td data-l="Won\'t fit" class="n '+(o?'bad':'')+'">'+o+'</td><td data-l="Weight loaded" class="n">'+fmtKg(cnt[i].kg)+'</td><td data-l="Volume" class="n">'+fmtVol(cnt[i].v)+'</td><td data-l="Row pattern">'+rowText(i,res,true)+'</td></tr>'}).join('')||'<tr><td colspan="8">No products.</td></tr>';
+  const kgSum=res.placed.reduce((a,b)=>a+b.kg,0);
+  const cog=kgSum?res.placed.reduce((a,b)=>a+b.kg*(b.x+b.dx/2),0)/kgSum:0,off=cog-C.L/2;
+  const fx=[];
+  fx.push('<p><b>'+(PRE[S.preset]?PRE[S.preset].n:'Custom container')+'</b>: '+fmtVol(cvol)+' inside, '+fmtLen(C.L)+' long. Cargo loaded: '+fmtVol(vol)+' ('+vp_.toFixed(1)+'%), '+fmtKg(res.kg)+'.'+(tg?(vp_>=tg?' <span class="ok">Meets the '+tg+'% fill target.</span>':' <span class="bad">'+(tg-vp_).toFixed(1)+' points short of the '+tg+'% target.</span>'):'')+'</p>');
+  if(total&&!over){const tops=S.items.map((it,i)=>room[i]>0?room[i]+' × '+esc(it.name):'').filter(Boolean);
+    fx.push('<p><b>Top up</b>: '+(tops.length?'the space left takes about '+tops.join(', or ')+'. Each figure assumes you add only that product; use the Add buttons on the product cards.':'no product fits in the space left. This load is full.')+'</p>')}
+  if(lp>=0&&total){const nm=esc(lname(S.items[lp].name)),others=S.items.map((x,i)=>i!==lp&&short[i]>0?esc(lname(x.name))+' ('+short[i]+')':'').filter(Boolean);
+    fx.push('<p><b>Loaded last</b>: '+nm+(short[lp]>0?' takes the shortfall: '+lc[lp]+' of '+(lc[lp]+short[lp])+' load, '+short[lp]+' stay behind.':' is loaded last and fits in full.')+(others.length?' <span class="bad">Even loaded first, these don\'t all fit: '+others.join(', ')+'.</span>':'')+'</p>')}
+  if(kgSum)fx.push('<p><b>Centre of gravity</b> sits '+fmtLen(cog)+' from the front wall, '+fmtLen(Math.abs(off))+(off<0?' toward the front':' toward the doors')+' of centre.'+(Math.abs(off)>C.L*.1?' <span class="bad">Consider spreading heavy cargo more evenly along the length.</span>':' Well balanced.')+'</p>');
+  if(res.overW)fx.push('<p class="bad"><b>Payload limit reached</b>: '+res.overW+' unit'+(res.overW>1?'s':'')+' left out by weight, not space.</p>');
+  if(tooBig.size)fx.push('<p class="bad"><b>Too large for the door profile</b>: '+[...tooBig].map(i=>esc(S.items[i].name)).join(', ')+' cannot fit this container in any allowed orientation.</p>');
+  if(capped)fx.push('<p class="bad">Only the first 4,000 units are planned.</p>');
+  const sg=r.sugg;
+  if(sg)fx.push('<p class="note">'+(sg.fail?'<span class="bad">Some cargo does not fit any standard container.</span>':sg.n?'<b>No single container fits</b>: about '+sg.n+' × '+PRE[sg.k].n+' needed.':sg.k===S.preset?'<b>Right size</b>: this is the smallest standard dry container that holds everything.':'<b>Smallest dry container that fits all</b>: '+PRE[sg.k].n+'.')+'</p>');
+  fx.push('<p class="note"><b>Method</b>: '+esc(r.how)+'. '+(S.mode==='free'?'Each unit goes into the deepest, lowest free spot, front wall to doors.':'Each product is loaded in rows from the front wall to the doors. Each row\'s face is filled like a pallet pattern, mixing carton orientations and splitting the width into lanes. Where it fits more, the face is split into blocks that each run the length with their own mix of row depths, so no gap is left at the doors. Before opening its own rows, a product first fills leftover room in the previous product\'s last row. A final pass drops any leftover cartons, smallest first, into whatever gaps remain.')+' Items that cannot carry load go first, and every stacked unit rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>');
+  $('facts').innerHTML=fx.join('');
+  last={items,res,C,over,total,vol,cvol,cnt,tot,extra,room};
+}
+function planText(){
+  if(!last)return'';const L=last;
+  const lines=['Container load plan','Container: '+(PRE[S.preset]?PRE[S.preset].n:'Custom')+' ('+[S.C.L,S.C.W,S.C.H].join(' × ')+' '+S.unit+', max '+S.C.kg+' '+S.wunit+')',
+  'Result: '+(L.over?L.over+" units won't fit":'all '+L.total+' units fit')+(S.items.some(x=>x.last)?' (loaded last: '+lname(S.items.find(x=>x.last).name)+')':''),'Volume used: '+(L.vol/L.cvol*100).toFixed(1)+'%   Weight: '+fmtKg(L.res.kg),''];
+  S.items.forEach((it,i)=>lines.push('- '+it.name+': '+[it.l,it.w,it.h].join('×')+' '+S.unit+', loaded '+L.cnt[i].n+' of '+L.tot[i]+(!L.over&&L.room&&L.room[i]?' (room for about '+L.room[i]+' more)':'')));
+  return lines.join('\n');
+}
+$('copy').onclick=async()=>{const t=planText(),b=$('copy');try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch(e){const o=$('copyout');o.textContent=t;o.style.display='block';b.textContent='Copy blocked: text shown below'}setTimeout(()=>b.textContent='Copy plan as text',2200)};
+
+
+/* ---------- saved product list ---------- */
+let lib=[],libView=[],libMode='loading',libDb=null,libNote='';
+const HEX=/^#[0-9a-f]{6}$/i;
+const lname=v=>String(v==null?'':v).trim().slice(0,80);
+function libEntry(it){const f=UF[S.unit],g=WF[S.wunit],r2=v=>Math.round(v*100)/100;
+  return {name:lname(it.name)||'Product',l:r2(num(it.l)*f),w:r2(num(it.w)*f),h:r2(num(it.h)*f),kg:r2(num(it.kg)*g),q:Math.floor(num(it.q)),rot:it.rot==='upright'?'upright':'any',stack:it.stack!==false,color:HEX.test(it.color)?it.color:'#888888'}}
+function setLibNote(t){libNote=t;$('libNote').textContent=t}
+function renderLib(){
+  $('libMode').textContent=libMode==='shared'?'Shared with everyone who can open this page':libMode==='local'?'Saved in this browser only':'Loading…';
+  document.body.classList.toggle('ro',libMode==='ro');
+  if(libMode==='ro')$('libMode').textContent='Shared list (view only)';
+  const qx=$('libQ').value.trim().toLowerCase(),f=1/UF[S.unit],g=1/WF[S.wunit];
+  libView=lib.filter(e=>e&&typeof e==='object').filter(e=>!qx||lname(e.name).toLowerCase().includes(qx)).sort((a,b)=>lname(a.name).localeCompare(lname(b.name)));
+  $('lib').innerHTML=libView.length?libView.map((e,i)=>'<div class="lrow"><i style="background:'+(HEX.test(e.color)?e.color:'#888888')+'"></i><div><b>'+esc(lname(e.name))+'</b><small>'+[e.l,e.w,e.h].map(v=>rnd(num(v)*f,S.unit)).join(' × ')+' '+S.unit+' · '+rnd(num(e.kg)*g,'cm')+' '+S.wunit+(e.rot==='upright'?' · this side up':'')+(e.stack===false?' · no load on top':'')+'</small></div>'+
+    '<input type="number" min="1" step="1" aria-label="Quantity" id="lq'+i+'" value="'+(Math.floor(num(e.q))||'')+'" placeholder="Qty"><button type="button" data-ladd="'+i+'">Add</button><button type="button" class="x" data-ldel="'+i+'" aria-label="Delete from saved list">Delete</button></div>').join('')
+    :'<div class="lempty">'+(lib.length?'No saved product matches “'+esc($('libQ').value)+'”.':libMode==='loading'?'Loading saved products…':libMode==='ro'?'The saved product list is only visible to the page owner\'s team.':'No saved products yet. Press Save on a product card to keep it here for next time.')+'</div>';
+}
+async function libSave(entries){
+  let n=0;
+  for(const e of entries){
+    const ex=lib.find(x=>lname(x.name).toLowerCase()===e.name.toLowerCase());
+    if(libDb&&libMode!=='local'){
+      try{if(ex&&ex.id)await libDb.collection('products').doc(ex.id).set(e);else await libDb.collection('products').add(e);n++}
+      catch(err){if(err&&err.code==='invalid_argument'){libMode='ro';renderLib();setLibNote('You can pick from this list but not change it. Ask the page owner for Contributor access.')}else if(err&&err.code==='quota_exceeded')setLibNote('The saved list is full. Delete products you no longer ship.');else setLibNote('Could not save right now. Try again in a moment.');return n}
+    }else{const i=lib.indexOf(ex);if(i>=0)lib[i]={...e,id:ex.id};else lib.push({...e,id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)});n++}
+  }
+  if(libMode==='local'){try{localStorage.setItem('clpLib',JSON.stringify(lib))}catch(e){}renderLib()}
+  return n;
+}
+async function libDelete(e){
+  if(libDb&&libMode!=='local'){try{await libDb.collection('products').doc(e.id).delete()}catch(err){setLibNote('Could not delete right now.')}}
+  else{lib=lib.filter(x=>x!==e);try{localStorage.setItem('clpLib',JSON.stringify(lib))}catch(x){}renderLib()}
+}
+function libAdd(e,qty){
+  const f=1/UF[S.unit],g=1/WF[S.wunit],u=S.unit;snap();
+  const it={name:lname(e.name)||'Product',l:rnd(num(e.l)*f,u),w:rnd(num(e.w)*f,u),h:rnd(num(e.h)*f,u),q:qty,kg:Math.round(num(e.kg)*g*100)/100,rot:e.rot==='upright'?'upright':'any',stack:e.stack!==false,color:HEX.test(e.color)?e.color:COLS[S.items.length%COLS.length]};
+  const same=S.items.find(x=>lname(x.name).toLowerCase()===it.name.toLowerCase()&&num(x.l)===it.l&&num(x.w)===it.w&&num(x.h)===it.h);
+  if(same)same.q=Math.floor(num(same.q))+qty;else S.items.push(it);
+  save();renderCards();calc();
+}
+$('libQ').addEventListener('input',renderLib);
+$('lib').addEventListener('click',e=>{
+  const a=e.target.dataset.ladd,d=e.target.dataset.ldel;
+  if(a!=null){const en=libView[+a];if(!en)return;const qty=Math.floor(num($('lq'+a).value))||Math.floor(num(en.q))||1;libAdd(en,qty);e.target.textContent='Added';setTimeout(()=>{e.target.textContent='Add'},1200)}
+  if(d!=null){const en=libView[+d];if(!en)return;if(e.target.dataset.sure){libDelete(en)}else{e.target.dataset.sure='1';e.target.textContent='Delete?';setTimeout(()=>{if(e.target.isConnected){delete e.target.dataset.sure;e.target.textContent='Delete'}},3000)}}
+});
+$('cards').addEventListener('click',async e=>{const i=e.target.dataset.save;if(i==null||!S.items[+i])return;const b=e.target;b.disabled=true;const n=await libSave([libEntry(S.items[+i])]);b.disabled=false;b.textContent=n?'Saved':'Save';setTimeout(()=>{b.textContent='Save'},1500)});
+$('saveAll').onclick=async()=>{const b=$('saveAll');if(!S.items.length)return;b.disabled=true;const n=await libSave(S.items.map(libEntry));b.disabled=false;b.textContent=n?'Saved '+n:'Save all to list';setTimeout(()=>{b.textContent='Save all to list'},1800)};
+async function initLib(){
+  renderLib();
+  let db=null;try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
+  if(!db){libMode='local';try{const v=JSON.parse(localStorage.getItem('clpLib'));lib=Array.isArray(v)?v:[]}catch(e){lib=[]}renderLib();return}
+  libDb=db;libMode='shared';
+  try{const u=await window.claude.use('user');if(u&&u.can){const w=await u.can('data.write');if(w===false)libMode='ro'}}catch(e){}
+  renderLib();
+  const tm=setTimeout(()=>setLibNote('The saved list can’t be reached yet. It will appear when the connection returns.'),10000);
+  db.collection('products').onSnapshot(sn=>{if(!sn.metadata.fromCache){clearTimeout(tm);if(libNote.startsWith('The saved list can'))setLibNote('')}lib=sn.docs.map(d=>({...d.data(),id:d.id}));renderLib()},
+    err=>{clearTimeout(tm);setLibNote('The saved list is unavailable right now.')});
+}
+
+/* ---------- PDF export ---------- */
+const loadJS=src=>new Promise((ok,no)=>{if(document.querySelector('script[src="'+src+'"]')){ok();return}const sc=document.createElement('script');sc.src=src;sc.onload=ok;sc.onerror=()=>no(new Error('load'));document.head.appendChild(sc)});
+function snapView(v,w,h){
+  if(!R3||!R3.dims)return null;
+  const {renderer:r,camera:cam,ctl}=R3,pos=cam.position.clone(),tgt=ctl.target.clone(),asp=cam.aspect,sz=new THREE.Vector2();r.getSize(sz);const pr=r.getPixelRatio(),cv=curView,n=+$('seq').value;
+  showSeq(+$('seq').max);r.setPixelRatio(1);r.setSize(w,h,false);const fov0=cam.fov;if(v!=='iso')cam.fov=12;cam.aspect=w/h;cam.updateProjectionMatrix();setView(v);
+  {const {span,W,H}=R3.dims,vf=cam.fov*Math.PI/360,hf=Math.atan(Math.tan(vf)*cam.aspect),t=ctl.target,dir=cam.position.clone().sub(t).normalize();
+   const dist=v==='side'?Math.max(span/2/Math.tan(hf),H/2/Math.tan(vf))*1.08+W:v==='top'?Math.max(span/2/Math.tan(hf),W/2/Math.tan(vf))*1.08+H:cam.position.distanceTo(t)*.78;
+   cam.position.copy(t).addScaledVector(dir,dist)}
+  cam.lookAt(ctl.target);cam.updateMatrixWorld();
+  r.render(R3.scene,cam);const url=r.domElement.toDataURL('image/png');
+  r.setPixelRatio(pr);r.setSize(sz.x,sz.y,false);cam.fov=fov0;cam.aspect=asp;cam.position.copy(pos);ctl.target.copy(tgt);cam.updateProjectionMatrix();curView=cv;
+  document.querySelectorAll('#tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===cv));showSeq(n);
+  return url;
+}
+function seqRuns(res){
+  const runs=[];res.placed.forEach((b,i)=>{const r=runs[runs.length-1];if(r&&r.pi===b.pi){r.n++;r.x0=Math.min(r.x0,b.x);r.x1=Math.max(r.x1,b.x+b.dx);r.to=i+1}else runs.push({pi:b.pi,n:1,x0:b.x,x1:b.x+b.dx,from:i+1,to:i+1})});
+  const big=[];runs.forEach(r=>{const p=big[big.length-1];if(r.n<6&&p&&p.pi!==r.pi){(p.extra=p.extra||[]).push(r)}else big.push(r)});
+  return big;
+}
+async function makePDF(){
+  if(!last){return}
+  const btn=$('pdf'),note=$('pdfNote');btn.disabled=true;note.textContent='Preparing the PDF…';
+  try{
+    await loadJS('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+    await loadJS('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  }catch(e){note.textContent='The PDF tools could not load. Check your connection and try again.';btn.disabled=false;return}
+  const L=last,C=L.C,f=UF[S.unit],u=S.unit,res=L.res,iso=snapView('iso',1500,640),top=snapView('top',1500,420),side=snapView('side',1500,420);
+  const d=new Date(),date=d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  const cname=PRE[S.preset]?PRE[S.preset].n:'Custom container',dims=[S.C.L,S.C.W,S.C.H].map(v=>esc(num(v))).join(' × ')+' '+u;
+  const verdict=$('vText').textContent,bad=L.over>0,vp=L.vol/L.cvol*100,tg=num(S.target)||0;
+  const kgSum=res.placed.reduce((a,b)=>a+b.kg,0),cog=kgSum?res.placed.reduce((a,b)=>a+b.kg*(b.x+b.dx/2),0)/kgSum:0;
+  const lp=S.items.findIndex(x=>x.last);
+  const fig=(v,l)=>'<div class="rf"><b>'+v+'</b><span>'+l+'</span></div>';
+  const figs=fig(vp.toFixed(1)+'%','Volume used'+(tg?', target '+tg+'%':''))+fig(fmtKg(res.kg),C.maxKg<Infinity?(res.kg/C.maxKg*100).toFixed(1)+'% of payload':'Cargo weight')+fig(L.total-L.over+' / '+L.total,'Units loaded')+fig(fmtVol(L.vol),'Cargo volume')+
+    (L.over&&L.extra>0?fig('+'+fmtLen(L.extra),'Extra floor needed'):fig(fmtLen(Math.max(C.L-res.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0),0)),'Floor left at door'))+(kgSum?fig(fmtLen(cog),'Centre of gravity from front'):'');
+  const rows=S.items.map((it,i)=>{const q=L.tot[i],o=q-L.cnt[i].n;return '<tr><td><i style="background:'+(HEX.test(it.color)?it.color:'#888')+'"></i>'+esc(lname(it.name))+(it.last?' <em>loaded last</em>':'')+'</td><td>'+[it.l,it.w,it.h].map(v=>esc(num(v))).join(' × ')+' '+u+'</td><td>'+(it.rot==='upright'?'This side up':'Any side down')+(it.stack?'':', no load on top')+'</td><td class="n">'+q+'</td><td class="n">'+L.cnt[i].n+'</td><td class="n'+(o?' bad':'')+'">'+o+'</td><td class="n">'+fmtKg(L.cnt[i].kg)+'</td><td class="n">'+fmtVol(L.cnt[i].v)+'</td></tr>'});
+  const runs=seqRuns(res).map((r,k)=>{const it=S.items[r.pi]||{};return '<tr><td class="n">'+(k+1)+'</td><td><i style="background:'+(HEX.test(it.color)?it.color:'#888')+'"></i>'+esc(lname(it.name))+'</td><td class="n">'+r.n+'</td><td class="n">'+fmtLen(r.x0)+' – '+fmtLen(r.x1)+'</td><td>'+(r.extra?r.extra.map(e=>e.n+' × '+esc(lname((S.items[e.pi]||{}).name))).join(', ')+' fill gaps':'')+'</td></tr>'});
+  const notes=[...$('facts').querySelectorAll('p')].map(p=>p.textContent).filter(t=>!/^(Top up|Method)/.test(t)).map(t=>'<p>'+esc(t)+'</p>').join('')+'<p>Every stacked carton rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>';
+  const head='<div class="rh"><div><h1>Container load plan</h1><p>'+esc(cname)+' · '+dims+(C.maxKg<Infinity?' · max '+fmtKg(C.maxKg):'')+'</p></div><div class="rv'+(bad?' bad':'')+'">'+esc(verdict)+'</div><div class="rd">'+esc(date)+'</div></div>';
+  const legend='<div class="rl">'+S.items.map(it=>'<span><i style="background:'+(HEX.test(it.color)?it.color:'#888')+'"></i>'+esc(lname(it.name))+'</span>').join('')+(L.over?'<span><i style="background:#fff;border:2px solid #c8102e"></i>Won\'t fit (shown past the doors)</span>':'')+'</div>';
+  const tbl=r=>'<table><thead><tr><th>Product</th><th>Size</th><th>Handling</th><th class="n">Qty</th><th class="n">Loaded</th><th class="n">Won\'t fit</th><th class="n">Weight</th><th class="n">Volume</th></tr></thead><tbody>'+r.join('')+'</tbody></table>';
+  const stbl=r=>'<table><thead><tr><th class="n">Step</th><th>Product</th><th class="n">Units</th><th class="n">From front wall</th><th>Also</th></tr></thead><tbody>'+r.join('')+'</tbody></table>';
+  const pages=[];
+  const first=rows.slice(0,6);
+  pages.push(head+'<div class="rfs">'+figs+'</div>'+(iso?'<img class="riso" src="'+iso+'">':'')+legend+tbl(first));
+  for(let i=6;i<rows.length;i+=16)pages.push(head+'<h2>Products (continued)</h2>'+tbl(rows.slice(i,i+16)));
+  const shortSeq=runs.length<=8;
+  pages.push(head+'<div class="r2"><div><h2>Top view</h2>'+(top?'<img src="'+top+'">':'')+'<h2>Side view</h2>'+(side?'<img src="'+side+'">':'')+'</div><div>'+(shortSeq?'<h2>Loading sequence</h2>'+stbl(runs):'')+'<h2>Notes</h2><div class="rn">'+notes+'</div></div></div>');
+  if(!shortSeq)for(let i=0;i<runs.length;i+=18)pages.push(head+'<h2>Loading sequence'+(i?' (continued)':'')+'</h2>'+stbl(runs.slice(i,i+18)));
+  const host=document.createElement('div');host.id='rep';document.body.appendChild(host);
+  try{
+    const {jsPDF}=window.jspdf,doc=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+    for(let i=0;i<pages.length;i++){
+      note.textContent='Building page '+(i+1)+' of '+pages.length+'…';
+      host.innerHTML='<div class="rp">'+pages[i]+'<div class="rfoot">Container load plan · '+esc(date)+' · Page '+(i+1)+' of '+pages.length+'</div></div>';
+      await Promise.all([...host.querySelectorAll('img')].map(im=>im.complete?0:new Promise(r=>{im.onload=im.onerror=r})));
+      const cv=await html2canvas(host.firstChild,{scale:2,backgroundColor:'#ffffff',logging:false});
+      if(i)doc.addPage();doc.addImage(cv.toDataURL('image/jpeg',.9),'JPEG',0,0,297,210);
+    }
+    const blob=doc.output('blob'),fn='load-plan-'+cname.replace(/[^a-z0-9]+/gi,'-').toLowerCase()+'-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.pdf';
+    let dl=null;try{dl=window.claude&&window.claude.use?await window.claude.use('downloads'):null}catch(e){}
+    if(dl){try{await dl.save({filename:fn,data:blob});note.textContent='PDF saved.'}catch(e){note.textContent=e&&e.code==='declined'?'Download cancelled.':e&&e.code==='host_unavailable'?'This app cannot save files. Open the page in a browser or on a computer to download the PDF.':'The PDF could not be saved here. Try again, or open the page in a browser.'}}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fn;document.body.appendChild(a);a.click();a.remove();note.textContent='PDF ready: '+fn}
+  }catch(e){note.textContent='Something went wrong while building the PDF.'}
+  finally{host.remove();btn.disabled=false}
+}
+$('pdf').onclick=makePDF;
+
+fillContainer();renderCards();initLib();
+try{init3D()}catch(e){$('msg').textContent='3D view unavailable on this device. The load plan below is still calculated.';R3=null}
+calc();
+}
+</script>
+</body>
+</html>
