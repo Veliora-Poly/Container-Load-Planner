@@ -284,7 +284,7 @@ const SAMPLE=()=>({unit:'cm',wunit:'kg',mode:'best',target:95,minSup:60,preset:'
 let S=null;
 try{S=JSON.parse(localStorage.getItem('clp3'))}catch(e){}
 if(!S||!Array.isArray(S.items)||!S.C)S=SAMPLE();
-if(!S.Door)S.Door={W:PRE[S.preset]?.doorW||234,H:PRE[S.preset]?.doorH||228};
+if(!S.Door)S.Door=S.preset==='custom'?{W:0,H:0}:{W:PRE[S.preset]?.doorW||234,H:PRE[S.preset]?.doorH||228};
 const hist=[];
 const save=()=>{try{localStorage.setItem('clp3',JSON.stringify(S))}catch(e){}};
 const snap=()=>{hist.push(JSON.stringify(S));if(hist.length>40)hist.shift();$('undo').disabled=false};
@@ -638,7 +638,7 @@ function showSeq(n){
 $('preset').innerHTML=Object.entries(PRE).map(([k,p])=>'<option value="'+k+'">'+p.n+'</option>').join('')+'<option value="custom">Custom size</option>';
 function fillContainer(){
   $('preset').value=S.preset in PRE?S.preset:'custom';$('unit').value=S.unit;$('wunit').value=S.wunit;
-  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=rnd(num(S.Door.W)/UF[S.unit],S.unit);$('dH').value=rnd(num(S.Door.H)/UF[S.unit],S.unit);
+  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=num(S.Door.W)>0?rnd(num(S.Door.W)/UF[S.unit],S.unit):'';$('dH').value=num(S.Door.H)>0?rnd(num(S.Door.H)/UF[S.unit],S.unit):'';
   $('unitNote').textContent='Length × width × height in '+S.unit+', weight per unit in '+S.wunit;
 }
 function cardHTML(it,i){
@@ -664,7 +664,7 @@ $('cards').addEventListener('click',e=>{const fq=e.target.dataset.fit;if(fq!=nul
 $('add').onclick=()=>{snap();const i=S.items.length,f=1/UF[S.unit];S.items.push({name:'Product '+(i+1),l:rnd(50*f,S.unit),w:rnd(40*f,S.unit),h:rnd(30*f,S.unit),q:10,kg:S.wunit==='lb'?22:10,rot:'any',stack:true,color:COLS[i%COLS.length]});save();renderCards();calc();const n=$('p'+i+'name');if(n){n.focus();n.select()}};
 $('undo').onclick=()=>{if(!hist.length)return;S=JSON.parse(hist.pop());$('undo').disabled=!hist.length;save();fillContainer();renderCards();calc()};
 $('reset').onclick=()=>{snap();S=SAMPLE();save();fillContainer();renderCards();calc()};
-$('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){const p=PRE[k],f=UF[S.unit],g=WF[S.wunit];S.C={L:rnd(p.L/f,S.unit),W:rnd(p.W/f,S.unit),H:rnd(p.H/f,S.unit),kg:Math.round(p.kg/g)};S.Door={W:p.doorW,H:p.doorH}}save();fillContainer();calc()};
+$('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){const p=PRE[k],f=UF[S.unit],g=WF[S.wunit];S.C={L:rnd(p.L/f,S.unit),W:rnd(p.W/f,S.unit),H:rnd(p.H/f,S.unit),kg:Math.round(p.kg/g)};S.Door={W:p.doorW,H:p.doorH}}else{S.Door={W:0,H:0}}save();fillContainer();calc()};
 ['dW','dH'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.Door[id==='dW'?'W':'H']=num(e.target.value)*UF[S.unit];save();later()}));
 ['cL','cW','cH','cKg'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.C[{cL:'L',cW:'W',cH:'H',cKg:'kg'}[id]]=e.target.value;S.preset='custom';$('preset').value='custom';save();later()}));
 $('unit').onchange=e=>{setTimeout(renderLib,0);snap();const r=UF[S.unit]/UF[e.target.value];S.unit=e.target.value;
