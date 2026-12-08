@@ -134,14 +134,46 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:980px){.work{grid-template-columns:minmax(0,1fr)}.view{border-right:0;position:static}#vp{height:clamp(340px,58vh,560px)}.top{grid-template-columns:minmax(0,1fr)}.verdict{justify-content:flex-start}.verdict .big{flex-basis:100%}.plan{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){#vp{height:52svh;min-height:320px}.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dims{grid-template-columns:repeat(3,minmax(0,1fr))}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mut)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- shared workspace access ---------- */
+#authGate{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:20px;background:var(--bg)}
+#authGate[hidden]{display:none}
+.authCard{width:min(100%,420px);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;box-shadow:0 12px 40px #0002}
+.authCard h2{margin-bottom:8px}
+.authCard p{color:var(--mut);margin:0 0 16px}
+.authCard form{display:grid;gap:12px}
+.authCard label{display:grid;gap:5px}
+.authRemember{display:flex!important;align-items:center;gap:8px;color:var(--ink)!important}
+.authRemember input{width:18px;min-height:18px}
+#authError{min-height:1.4em;color:var(--bad);font-size:14px}
+#logout{min-height:32px;padding:2px 10px;font-size:13px;margin-top:8px}
+
 </style>
 </head>
 <body>
+<div id="authGate" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <div class="authCard">
+    <h2 id="authTitle">Team workspace access</h2>
+    <p>Enter the shared access code provided by your workspace owner.</p>
+    <form id="loginForm">
+      <label>Shared access code
+        <input id="accessCode" type="password" autocomplete="current-password" required maxlength="256">
+      </label>
+      <label class="authRemember">
+        <input id="rememberDevice" type="checkbox" checked>
+        Remember this device
+      </label>
+      <button id="loginButton" class="pri" type="submit">Sign in</button>
+      <div id="authError" role="status" aria-live="polite"></div>
+    </form>
+  </div>
+</div>
 <header class="band top">
   <div>
     <h1>Container load planner</h1>
     <p>Sample cargo: five carton sizes in a 40ft high cube. Edit the products to plan your own shipment.</p>
     <p id="status" class="status" aria-live="polite"></p>
+    <button id="logout" type="button" hidden>Log out</button>
   </div>
   <div class="verdict">
     <div class="big" id="vText">Calculating…</div>
@@ -809,38 +841,159 @@ function planText(){
 $('copy').onclick=async()=>{const t=planText(),b=$('copy');try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch(e){const o=$('copyout');o.textContent=t;o.style.display='block';b.textContent='Copy blocked: text shown below'}setTimeout(()=>b.textContent='Copy plan as text',2200)};
 
 
-/* ---------- saved product list ---------- */
-let lib=[],libView=[],libMode='loading',libDb=null,libNote='';
+/* ---------- shared product list via workspace API ---------- */
+const WORKSPACE_API_URL='https://osqtefcdsjgzikbzfhcr.supabase.co/functions/v1/workspace-api';
+const WORKSPACE_API_KEY='sb_publishable_Y8hhw7Q3CmM5Rk0NqX64lg_nEOTV38K';
+const DEVICE_TOKEN_KEY='clpDeviceToken';
+let deviceToken=localStorage.getItem(DEVICE_TOKEN_KEY)||sessionStorage.getItem(DEVICE_TOKEN_KEY)||'';
+let lib=[],libView=[],libMode='loading',libNote='';
 const HEX=/^#[0-9a-f]{6}$/i;
 const lname=v=>String(v==null?'':v).trim().slice(0,80);
-function libEntry(it){const f=UF[S.unit],g=WF[S.wunit],r2=v=>Math.round(v*100)/100;
-  return {name:lname(it.name)||'Product',l:r2(num(it.l)*f),w:r2(num(it.w)*f),h:r2(num(it.h)*f),kg:r2(num(it.kg)*g),q:Math.floor(num(it.q)),rot:it.rot==='upright'?'upright':'any',stack:it.stack!==false,color:HEX.test(it.color)?it.color:'#888888'}}
+
+async function workspaceRequest(action,payload={}){
+  const response=await fetch(WORKSPACE_API_URL,{
+    method:'POST',
+    headers:{
+      'Content-Type':'application/json',
+      'apikey':WORKSPACE_API_KEY,
+      'Authorization':'Bearer '+WORKSPACE_API_KEY
+    },
+    body:JSON.stringify({action,...payload})
+  });
+  let data={};
+  try{data=await response.json()}catch(e){}
+  if(!response.ok)throw new Error(data.error||'Workspace request failed ('+response.status+')');
+  return data;
+}
+function storeDeviceToken(token,remember){
+  localStorage.removeItem(DEVICE_TOKEN_KEY);
+  sessionStorage.removeItem(DEVICE_TOKEN_KEY);
+  if(remember)localStorage.setItem(DEVICE_TOKEN_KEY,token);
+  else sessionStorage.setItem(DEVICE_TOKEN_KEY,token);
+  deviceToken=token;
+}
+function clearDeviceToken(){
+  localStorage.removeItem(DEVICE_TOKEN_KEY);
+  sessionStorage.removeItem(DEVICE_TOKEN_KEY);
+  deviceToken='';
+}
+function showAuthGate(show){
+  $('authGate').hidden=!show;
+  $('logout').hidden=show;
+}
+async function initAuth(){
+  if(deviceToken){
+    try{
+      await workspaceRequest('verify',{token:deviceToken});
+      showAuthGate(false);
+      return true;
+    }catch(e){
+      clearDeviceToken();
+    }
+  }
+  showAuthGate(true);
+  return false;
+}
+$('loginForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const button=$('loginButton'),error=$('authError'),code=$('accessCode').value;
+  if(!code){error.textContent='Enter the shared access code.';return}
+  button.disabled=true;button.textContent='Signing in…';error.textContent='';
+  try{
+    const result=await workspaceRequest('login',{code});
+    if(!result.success||typeof result.token!=='string')throw new Error('Sign-in failed.');
+    storeDeviceToken(result.token,$('rememberDevice').checked);
+    $('accessCode').value='';
+    showAuthGate(false);
+    await initLib();
+  }catch(err){
+    error.textContent=err.message||'Unable to sign in. Try again.';
+  }finally{
+    button.disabled=false;button.textContent='Sign in';
+  }
+});
+$('logout').addEventListener('click',async()=>{
+  const oldToken=deviceToken;
+  try{
+    if(oldToken)await workspaceRequest('logout',{token:oldToken});
+  }catch(e){
+    setLibNote('The device token could not be revoked because the server is unavailable. Signing out on this device.');
+  }
+  clearDeviceToken();
+  lib=[];libView=[];libMode='loading';renderLib();
+  showAuthGate(true);
+  $('accessCode').focus();
+});
+
+function libEntry(it){
+  const f=UF[S.unit],g=WF[S.wunit],r2=v=>Math.round(v*100)/100;
+  return {
+    name:lname(it.name)||'Product',
+    l:r2(num(it.l)*f),
+    w:r2(num(it.w)*f),
+    h:r2(num(it.h)*f),
+    kg:r2(num(it.kg)*g),
+    q:Math.floor(num(it.q)),
+    rot:it.rot==='upright'?'upright':'any',
+    stack:it.stack!==false,
+    color:HEX.test(it.color)?it.color:'#888888'
+  };
+}
 function setLibNote(t){libNote=t;$('libNote').textContent=t}
 function renderLib(){
-  $('libMode').textContent=libMode==='shared'?'Shared with everyone who can open this page':libMode==='local'?'Saved in this browser only':'Loading…';
-  document.body.classList.toggle('ro',libMode==='ro');
-  if(libMode==='ro')$('libMode').textContent='Shared list (view only)';
+  $('libMode').textContent=libMode==='shared'?'Shared with everyone who can sign in':libMode==='error'?'Connection unavailable':'Loading…';
+  document.body.classList.remove('ro');
   const qx=$('libQ').value.trim().toLowerCase(),f=1/UF[S.unit],g=1/WF[S.wunit];
-  libView=lib.filter(e=>e&&typeof e==='object').filter(e=>!qx||lname(e.name).toLowerCase().includes(qx)).sort((a,b)=>lname(a.name).localeCompare(lname(b.name)));
-  $('lib').innerHTML=libView.length?libView.map((e,i)=>'<div class="lrow"><i style="background:'+(HEX.test(e.color)?e.color:'#888888')+'"></i><div><b>'+esc(lname(e.name))+'</b><small>'+[e.l,e.w,e.h].map(v=>rnd(num(v)*f,S.unit)).join(' × ')+' '+S.unit+' · '+rnd(num(e.kg)*g,'cm')+' '+S.wunit+(e.rot==='upright'?' · this side up':'')+(e.stack===false?' · no load on top':'')+'</small></div>'+
-    '<input type="number" min="1" step="1" aria-label="Quantity" id="lq'+i+'" value="'+(Math.floor(num(e.q))||'')+'" placeholder="Qty"><button type="button" data-ladd="'+i+'">Add</button><button type="button" class="x" data-ldel="'+i+'" aria-label="Delete from saved list">Delete</button></div>').join('')
-    :'<div class="lempty">'+(lib.length?'No saved product matches “'+esc($('libQ').value)+'”.':libMode==='loading'?'Loading saved products…':libMode==='ro'?'The saved product list is only visible to the page owner\'s team.':'No saved products yet. Press Save on a product card to keep it here for next time.')+'</div>';
+  libView=lib.filter(e=>e&&typeof e==='object')
+    .filter(e=>!qx||lname(e.name).toLowerCase().includes(qx))
+    .sort((a,b)=>lname(a.name).localeCompare(lname(b.name)));
+  $('lib').innerHTML=libView.length?libView.map((e,i)=>
+    '<div class="lrow"><i style="background:'+(HEX.test(e.color)?e.color:'#888888')+'"></i><div><b>'+esc(lname(e.name))+'</b><small>'+
+    [e.l,e.w,e.h].map(v=>rnd(num(v)*f,S.unit)).join(' × ')+' '+S.unit+' · '+
+    rnd(num(e.kg)*g,'cm')+' '+S.wunit+
+    (e.rot==='upright'?' · this side up':'')+
+    (e.stack===false?' · no load on top':'')+
+    '</small></div><input type="number" min="1" step="1" aria-label="Quantity" id="lq'+i+'" value="'+(Math.floor(num(e.q))||'')+'" placeholder="Qty">'+
+    '<button type="button" data-ladd="'+i+'">Add</button>'+
+    '<button type="button" class="x" data-ldel="'+i+'" aria-label="Delete from saved list">Delete</button></div>'
+  ).join(''):
+  '<div class="lempty">'+(lib.length?'No saved product matches “'+esc($('libQ').value)+'”.':libMode==='loading'?'Loading saved products…':'No saved products yet. Press Save on a product card to keep it here for next time.')+'</div>';
+}
+async function refreshProducts(){
+  const result=await workspaceRequest('products_list',{token:deviceToken});
+  if(!result.success||!Array.isArray(result.products))throw new Error('Invalid product list response');
+  lib=result.products;
+  libMode='shared';
+  renderLib();
 }
 async function libSave(entries){
   let n=0;
+  const known=new Map(lib.map(x=>[lname(x.name).toLowerCase(),x]));
   for(const e of entries){
-    const ex=lib.find(x=>lname(x.name).toLowerCase()===e.name.toLowerCase());
-    if(libDb&&libMode!=='local'){
-      try{if(ex&&ex.id)await libDb.collection('products').doc(ex.id).set(e);else await libDb.collection('products').add(e);n++}
-      catch(err){if(err&&err.code==='invalid_argument'){libMode='ro';renderLib();setLibNote('You can pick from this list but not change it. Ask the page owner for Contributor access.')}else if(err&&err.code==='quota_exceeded')setLibNote('The saved list is full. Delete products you no longer ship.');else setLibNote('Could not save right now. Try again in a moment.');return n}
-    }else{const i=lib.indexOf(ex);if(i>=0)lib[i]={...e,id:ex.id};else lib.push({...e,id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)});n++}
+    const key=lname(e.name).toLowerCase(),existing=known.get(key);
+    try{
+      const result=existing&&existing.id
+        ?await workspaceRequest('products_update',{token:deviceToken,id:existing.id,product:e})
+        :await workspaceRequest('products_create',{token:deviceToken,product:e});
+      if(!result.success||!result.product)throw new Error('The product could not be saved.');
+      known.set(key,result.product);
+      n++;
+    }catch(err){
+      setLibNote(err.message||'Could not save right now. Try again.');
+      break;
+    }
   }
-  if(libMode==='local'){try{localStorage.setItem('clpLib',JSON.stringify(lib))}catch(e){}renderLib()}
+  try{await refreshProducts()}catch(err){setLibNote(err.message||'Could not refresh the shared list.')}
   return n;
 }
 async function libDelete(e){
-  if(libDb&&libMode!=='local'){try{await libDb.collection('products').doc(e.id).delete()}catch(err){setLibNote('Could not delete right now.')}}
-  else{lib=lib.filter(x=>x!==e);try{localStorage.setItem('clpLib',JSON.stringify(lib))}catch(x){}renderLib()}
+  try{
+    await workspaceRequest('products_delete',{token:deviceToken,id:e.id});
+    await refreshProducts();
+    setLibNote('Product deleted.');
+  }catch(err){
+    setLibNote(err.message||'Could not delete this product.');
+  }
 }
 function libAdd(e,qty){
   const f=1/UF[S.unit],g=1/WF[S.wunit],u=S.unit;snap();
@@ -852,21 +1005,33 @@ function libAdd(e,qty){
 $('libQ').addEventListener('input',renderLib);
 $('lib').addEventListener('click',e=>{
   const a=e.target.dataset.ladd,d=e.target.dataset.ldel;
-  if(a!=null){const en=libView[+a];if(!en)return;const qty=Math.floor(num($('lq'+a).value))||Math.floor(num(en.q))||1;libAdd(en,qty);e.target.textContent='Added';setTimeout(()=>{e.target.textContent='Add'},1200)}
+  if(a!=null){const en=libView[+a];if(!en)return;const qty=Math.floor(num($('lq'+a).value))||Math.floor(num(en.q))||1;libAdd(en,qty);e.target.textContent='Added';setTimeout(()=>{if(e.target.isConnected)e.target.textContent='Add'},1200)}
   if(d!=null){const en=libView[+d];if(!en)return;if(e.target.dataset.sure){libDelete(en)}else{e.target.dataset.sure='1';e.target.textContent='Delete?';setTimeout(()=>{if(e.target.isConnected){delete e.target.dataset.sure;e.target.textContent='Delete'}},3000)}}
 });
-$('cards').addEventListener('click',async e=>{const i=e.target.dataset.save;if(i==null||!S.items[+i])return;const b=e.target;b.disabled=true;const n=await libSave([libEntry(S.items[+i])]);b.disabled=false;b.textContent=n?'Saved':'Save';setTimeout(()=>{b.textContent='Save'},1500)});
-$('saveAll').onclick=async()=>{const b=$('saveAll');if(!S.items.length)return;b.disabled=true;const n=await libSave(S.items.map(libEntry));b.disabled=false;b.textContent=n?'Saved '+n:'Save all to list';setTimeout(()=>{b.textContent='Save all to list'},1800)};
+$('cards').addEventListener('click',async e=>{
+  const i=e.target.dataset.save;
+  if(i==null||!S.items[+i])return;
+  const b=e.target;b.disabled=true;
+  const n=await libSave([libEntry(S.items[+i])]);
+  b.disabled=false;b.textContent=n?'Saved':'Save';
+  setTimeout(()=>{if(b.isConnected)b.textContent='Save'},1500);
+});
+$('saveAll').onclick=async()=>{
+  const b=$('saveAll');if(!S.items.length)return;
+  b.disabled=true;
+  const n=await libSave(S.items.map(libEntry));
+  b.disabled=false;b.textContent=n?'Saved '+n:'Save all to list';
+  setTimeout(()=>{b.textContent='Save all to list'},1800);
+};
 async function initLib(){
-  renderLib();
-  let db=null;try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
-  if(!db){libMode='local';try{const v=JSON.parse(localStorage.getItem('clpLib'));lib=Array.isArray(v)?v:[]}catch(e){lib=[]}renderLib();return}
-  libDb=db;libMode='shared';
-  try{const u=await window.claude.use('user');if(u&&u.can){const w=await u.can('data.write');if(w===false)libMode='ro'}}catch(e){}
-  renderLib();
-  const tm=setTimeout(()=>setLibNote('The saved list can’t be reached yet. It will appear when the connection returns.'),10000);
-  db.collection('products').onSnapshot(sn=>{if(!sn.metadata.fromCache){clearTimeout(tm);if(libNote.startsWith('The saved list can'))setLibNote('')}lib=sn.docs.map(d=>({...d.data(),id:d.id}));renderLib()},
-    err=>{clearTimeout(tm);setLibNote('The saved list is unavailable right now.')});
+  libMode='loading';renderLib();setLibNote('');
+  try{
+    await refreshProducts();
+    setLibNote('');
+  }catch(err){
+    libMode='error';renderLib();
+    setLibNote(err.message||'The shared product list is unavailable.');
+  }
 }
 
 /* ---------- PDF export ---------- */
@@ -938,9 +1103,10 @@ async function makePDF(){
 }
 $('pdf').onclick=makePDF;
 
-fillContainer();renderCards();initLib();
+fillContainer();renderCards();
 try{init3D()}catch(e){$('msg').textContent='3D view unavailable on this device. The load plan below is still calculated.';R3=null}
 calc();
+initAuth().then(ok=>{if(ok)initLib()}).catch(e=>{showAuthGate(true);$('authError').textContent='Unable to verify workspace access.'});
 }
 </script>
 </body>
