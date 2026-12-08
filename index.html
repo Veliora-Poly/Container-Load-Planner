@@ -216,6 +216,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
         <label>Max payload<input id="cKg" type="number" step="any" min="0"></label>
       </div>
       <div class="cgrid" style="margin-top:8px"><label>Fill target %<input id="target" type="number" step="any" min="0" max="100"></label><label>Min. support %<input id="minSup" type="number" step="5" min="0" max="100"></label><p class="note" style="grid-column:span 2;align-self:end">Support: the share of each stacked carton's base that must rest on cartons below.</p></div>
+      <div class="cgrid" style="margin-top:8px"><label>Door opening width<input id="dW" type="number" step="any" min="0"></label><label>Door opening height<input id="dH" type="number" step="any" min="0"></label><p class="note" style="grid-column:span 2;align-self:end">Entry clearance only. Preset values are reference defaults; verify the actual container. You can override them manually.</p></div>
       <p class="note" style="margin-top:6px">Typical inside dimensions; check your carrier's figures.</p>
     </div>
     <div>
@@ -265,12 +266,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <script>
 {
 const PRE={
-  '20GP':{n:'20ft standard',L:589.8,W:235.2,H:239.3,kg:28200},
-  '40GP':{n:'40ft standard',L:1203.2,W:235.2,H:239.3,kg:26700},
-  '40HC':{n:'40ft high cube',L:1203.2,W:235.2,H:269.8,kg:26500},
-  '45HC':{n:'45ft high cube',L:1355.6,W:235.2,H:269.8,kg:27600},
-  '20RF':{n:'20ft reefer',L:544.4,W:229.4,H:227.6,kg:27400},
-  '40RH':{n:'40ft reefer high cube',L:1158,W:229.4,H:255,kg:29000}
+  '20GP':{n:'20ft standard',L:589.8,W:235.2,H:239.3,kg:28200,doorW:234,doorH:228},
+  '40GP':{n:'40ft standard',L:1203.2,W:235.2,H:239.3,kg:26700,doorW:234,doorH:228},
+  '40HC':{n:'40ft high cube',L:1203.2,W:235.2,H:269.8,kg:26500,doorW:234,doorH:258},
+  '45HC':{n:'45ft high cube',L:1355.6,W:235.2,H:269.8,kg:27600,doorW:234,doorH:258.5},
+  '20RF':{n:'20ft reefer',L:544.4,W:229.4,H:227.6,kg:27400,doorW:229,doorH:221.2},
+  '40RH':{n:'40ft reefer high cube',L:1158,W:229.4,H:255,kg:29000,doorW:227.6,doorH:247.1}
 };
 const COLS=['#e0812f','#2f7fb8','#c94f6d','#8a63b8','#d4b02f','#2fa39c','#9a6b4b','#5a7d2c'];
 const UF={cm:1,mm:.1,in:2.54},WF={kg:1,lb:.45359237};
@@ -283,6 +284,7 @@ const SAMPLE=()=>({unit:'cm',wunit:'kg',mode:'best',target:95,minSup:60,preset:'
 let S=null;
 try{S=JSON.parse(localStorage.getItem('clp3'))}catch(e){}
 if(!S||!Array.isArray(S.items)||!S.C)S=SAMPLE();
+if(!S.Door)S.Door={W:PRE[S.preset]?.doorW||234,H:PRE[S.preset]?.doorH||228};
 const hist=[];
 const save=()=>{try{localStorage.setItem('clp3',JSON.stringify(S))}catch(e){}};
 const snap=()=>{hist.push(JSON.stringify(S));if(hist.length>40)hist.shift();$('undo').disabled=false};
@@ -296,14 +298,14 @@ const fmtVol=cm3=>S.unit==='in'?(cm3/28316.8).toFixed(1)+' ft³':(cm3/1e6).toFix
 const E=.01;
 
 /* ---------- packing: extreme points, back wall to door ---------- */
-function orients(it){
+function orients(it,C){
   const {l,w,h}=it;
   const o=it.rot==='any'?[[l,w,h],[w,l,h],[l,h,w],[h,l,w],[w,h,l],[h,w,l]]:[[l,w,h],[w,l,h]];
-  const seen={};return o.filter(a=>{const k=a.join();if(seen[k])return false;seen[k]=1;return true});
+  const seen={};return o.filter(a=>{const k=a.join();if(seen[k])return false;seen[k]=1;return true}).filter(([dx,dz,dy])=>dz<=C.doorW+E&&dy<=C.doorH+E);
 }
 function lanePlan(it,C){
   const R=10,Wm=Math.floor(C.W*R+1e-6),opts=[];
-  for(const [dx,dz,dy] of orients(it)){const n=it.stack?Math.floor((C.H+E)/dy):(dy<=C.H+E?1:0);if(n<1||dz>C.W+E||dx>C.L+E)continue;opts.push({dx,dz,dy,n,w:Math.ceil(dz*R-1e-6),v:n/dx})}
+  for(const [dx,dz,dy] of orients(it,C)){const n=it.stack?Math.floor((C.H+E)/dy):(dy<=C.H+E?1:0);if(n<1||dz>C.W+E||dx>C.L+E)continue;opts.push({dx,dz,dy,n,w:Math.ceil(dz*R-1e-6),v:n/dx})}
   if(!opts.length)return null;
   const val=new Float64Array(Wm+1),ch=new Int16Array(Wm+1).fill(-1);
   for(let w=1;w<=Wm;w++){val[w]=val[w-1];ch[w]=-2;opts.forEach((o,i)=>{if(o.w<=w&&val[w-o.w]+o.v>val[w]+1e-12){val[w]=val[w-o.w]+o.v;ch[w]=i}})}
@@ -341,7 +343,7 @@ function wallPlan(it,C){
   const R=10,Wm=Math.floor(C.W*R+1e-6),Hm=Math.floor(C.H*R+1e-6),{l,w,h}=it,mm=v=>Math.ceil(v*R-1e-6);
   const cand=it.rot==='any'?[[l,w,h],[w,l,h],[h,l,w]]:[[l,w,h,1],[w,l,h,1]];
   const opts=[];
-  for(const [d,p,q,fix] of cand){if(d>C.L+E)continue;const g=guill(Wm,Hm,mm(p),mm(q),!fix);if(!g)return null;if(g.count(Wm))opts.push({d,g})}
+  for(const [d,p,q,fix] of cand){if(d>C.L+E||!((p<=C.doorW+E&&q<=C.doorH+E)||(!fix&&q<=C.doorW+E&&p<=C.doorH+E)))continue;const g=guill(Wm,Hm,mm(p),mm(q),!fix);if(!g)return null;if(g.count(Wm))opts.push({d,g})}
   if(!opts.length)return null;
   const val=new Float64Array(Wm+1),chO=new Int16Array(Wm+1).fill(-1),chW=new Int32Array(Wm+1);
   for(let x=1;x<=Wm;x++){val[x]=val[x-1];chO[x]=-2;
@@ -355,7 +357,8 @@ function tubePlan(it,C,Lr,q){
   if(Lr>2000||Lr<1)return null;
   const R=10,mm=v=>Math.round(v*R),Wm=Math.floor(C.W*R+1e-6),Hm=Math.floor(C.H*R+1e-6);
   const {l,w,h}=it;
-  const deps=(it.rot==='any'?[[l,w,h,1],[w,l,h,1],[h,l,w,1]]:[[l,w,h,0],[w,l,h,0]]).map(([d,p,q2,r])=>({d:mm(d),p:mm(p),q:mm(q2),r,dc:d}));
+  const deps=(it.rot==='any'?[[l,w,h,1],[w,l,h,1],[h,l,w,1]]:[[l,w,h,0],[w,l,h,0]]).filter(([d,p,q2,r])=>(p<=C.doorW+E&&q2<=C.doorH+E)||(r&&q2<=C.doorW+E&&p<=C.doorH+E)).map(([d,p,q2,r])=>({d:mm(d),p:mm(p),q:mm(q2),r,dc:d}));
+  if(!deps.length)return null;
   const dims=[...new Set(deps.flatMap(o=>o.r?[o.p,o.q]:[o.p]))],dimsH=[...new Set(deps.flatMap(o=>o.r?[o.p,o.q]:[o.q]))];
   const norm=(Lx,ds)=>{const s=new Uint8Array(Lx+1),arr=[0];s[0]=1;for(let i=0;i<arr.length&&arr.length<300;i++)for(const d of ds){const v=arr[i]+d;if(v<=Lx&&!s[v]){s[v]=1;arr.push(v)}}return arr.sort((x,y)=>x-y)};
   const ws=norm(Wm,dims),hs=norm(Hm,dimsH);
@@ -410,7 +413,7 @@ function pack(items,C,mode,probe){
   const hit=(x,y,z,dx,dy,dz)=>near(x+E,x+dx-E,b=>x<b.x+b.dx-E&&x+dx>b.x+E&&y<b.y+b.dy-E&&y+dy>b.y+E&&z<b.z+b.dz-E&&z+dz>b.z+E);
   const sup=(x,y,z,dx,dz)=>{if(y<=E)return true;let a=0,bad=false;near(x+E,x+dx-E,b=>{if(Math.abs(b.y+b.dy-y)>E)return false;const ox=ov(x,x+dx,b.x,b.x+b.dx),oz=ov(z,z+dz,b.z,b.z+b.dz);if(ox>E&&oz>E){if(!b.stack){bad=true;return true}a+=ox*oz}return false});return !bad&&a>=SUP*dx*dz-1e-6};
   function find(it,limX){
-    const os=orients(it);let best=null;
+    const os=orients(it,C);let best=null;
     if(dirty){pts.sort((a,b)=>a.x-b.x||a.y-b.y||a.z-b.z);dirty=false}
     const lx=Math.min(C.L,limX)+E;
     for(const p0 of pts){
@@ -521,8 +524,8 @@ function job(d,prog){
       res.room[k]=ok})}
     how=mode==='list'?ORD.list:'fullest of '+os.length+' loading orders: '+ORD[bo[0]]}
   const tooBig=[];
-  res.left.forEach(it=>{if(!tooBig.includes(it.pi)&&!orients(it).some(([dx,dz,dy])=>dz<=C.W+E&&dy<=C.H+E))tooBig.push(it.pi)});
-  const ovr=pack(sorter(res.left.filter(it=>!tooBig.includes(it.pi)),C,'vol'),{L:1e7,W:C.W,H:C.H,maxKg:Infinity,sup:C.sup},mode==='free'?'free':'rows');
+  res.left.forEach(it=>{if(!tooBig.includes(it.pi)&&!orients(it,C).some(([dx,dz,dy])=>dz<=C.W+E&&dy<=C.H+E))tooBig.push(it.pi)});
+  const ovr=pack(sorter(res.left.filter(it=>!tooBig.includes(it.pi)),C,'vol'),{L:1e7,W:C.W,H:C.H,doorW:C.doorW,doorH:C.doorH,maxKg:Infinity,sup:C.sup},mode==='free'?'free':'rows');
   const extra=ovr.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
   prog('Checking other container sizes');
   let sugg=null;
@@ -546,7 +549,7 @@ function expand(){
   out.sort((a,b)=>(a.stack===b.stack?0:a.stack?1:-1)||(b.l*b.w*b.h)-(a.l*a.w*a.h)||a.pi-b.pi);
   return {items:out,capped};
 }
-const contCm=()=>{const f=UF[S.unit],g=WF[S.wunit],sp=parseFloat(S.minSup);return {L:num(S.C.L)*f,W:num(S.C.W)*f,H:num(S.C.H)*f,maxKg:num(S.C.kg)*g||Infinity,sup:isFinite(sp)?Math.min(Math.max(sp,0),100)/100:.6}};
+const contCm=()=>{const f=UF[S.unit],g=WF[S.wunit],sp=parseFloat(S.minSup);return {L:num(S.C.L)*f,W:num(S.C.W)*f,H:num(S.C.H)*f,doorW:num(S.Door.W),doorH:num(S.Door.H),maxKg:num(S.C.kg)*g||Infinity,sup:isFinite(sp)?Math.min(Math.max(sp,0),100)/100:.6}};
 
 /* ---------- 3D ---------- */
 const vp=$('vp');let R3=null;
@@ -635,7 +638,7 @@ function showSeq(n){
 $('preset').innerHTML=Object.entries(PRE).map(([k,p])=>'<option value="'+k+'">'+p.n+'</option>').join('')+'<option value="custom">Custom size</option>';
 function fillContainer(){
   $('preset').value=S.preset in PRE?S.preset:'custom';$('unit').value=S.unit;$('wunit').value=S.wunit;
-  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;
+  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=rnd(num(S.Door.W)/UF[S.unit],S.unit);$('dH').value=rnd(num(S.Door.H)/UF[S.unit],S.unit);
   $('unitNote').textContent='Length × width × height in '+S.unit+', weight per unit in '+S.wunit;
 }
 function cardHTML(it,i){
@@ -661,7 +664,8 @@ $('cards').addEventListener('click',e=>{const fq=e.target.dataset.fit;if(fq!=nul
 $('add').onclick=()=>{snap();const i=S.items.length,f=1/UF[S.unit];S.items.push({name:'Product '+(i+1),l:rnd(50*f,S.unit),w:rnd(40*f,S.unit),h:rnd(30*f,S.unit),q:10,kg:S.wunit==='lb'?22:10,rot:'any',stack:true,color:COLS[i%COLS.length]});save();renderCards();calc();const n=$('p'+i+'name');if(n){n.focus();n.select()}};
 $('undo').onclick=()=>{if(!hist.length)return;S=JSON.parse(hist.pop());$('undo').disabled=!hist.length;save();fillContainer();renderCards();calc()};
 $('reset').onclick=()=>{snap();S=SAMPLE();save();fillContainer();renderCards();calc()};
-$('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){const p=PRE[k],f=UF[S.unit],g=WF[S.wunit];S.C={L:rnd(p.L/f,S.unit),W:rnd(p.W/f,S.unit),H:rnd(p.H/f,S.unit),kg:Math.round(p.kg/g)}}save();fillContainer();calc()};
+$('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){const p=PRE[k],f=UF[S.unit],g=WF[S.wunit];S.C={L:rnd(p.L/f,S.unit),W:rnd(p.W/f,S.unit),H:rnd(p.H/f,S.unit),kg:Math.round(p.kg/g)};S.Door={W:p.doorW,H:p.doorH}}save();fillContainer();calc()};
+['dW','dH'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.Door[id==='dW'?'W':'H']=num(e.target.value)*UF[S.unit];save();later()}));
 ['cL','cW','cH','cKg'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.C[{cL:'L',cW:'W',cH:'H',cKg:'kg'}[id]]=e.target.value;S.preset='custom';$('preset').value='custom';save();later()}));
 $('unit').onchange=e=>{setTimeout(renderLib,0);snap();const r=UF[S.unit]/UF[e.target.value];S.unit=e.target.value;
   ['L','W','H'].forEach(k=>S.C[k]=rnd(num(S.C[k])*r,S.unit));S.items.forEach(it=>['l','w','h'].forEach(k=>it[k]=rnd(num(it[k])*r,S.unit)));save();fillContainer();renderCards();calc()};
@@ -707,7 +711,7 @@ function rowText(i,res,short){
   return parts.join(short?'; ':' · ');
 }
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
-const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,maxKg:PRE[k].kg}));
+const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
   try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
