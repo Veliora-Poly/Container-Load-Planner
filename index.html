@@ -820,7 +820,7 @@ function rowText(i,res,short){
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
 const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
-  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
     w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
