@@ -896,7 +896,8 @@ function job(d,prog){
       if(same(p)&&mode!=='free'){if(!res.left.length){sugg={k:p.k};break}continue}
       if(vt.some(([o,pf])=>!pack(sorter(items,p,o),{...p,pref:pf},'rows').left.length)){sugg={k:p.k};break}}
     if(!sugg){const p={...presets[presets.length-1],sup:C.sup};let rest=items,n=0;while(rest.length&&n<40){const r=pack(sorter(rest,p,'vol'),p,'rows');if(!r.placed.length)break;rest=r.left;n++}sugg={n,k:p.k,fail:rest.length>0}}}
-  const validation=validatePacking(res,C);\n  return {res,ovr:{placed:ovr.placed},extra,tooBig,sugg,how,validation};
+  const validation=validatePacking(res,C);
+  return {res,ovr:{placed:ovr.placed},extra,tooBig,sugg,how,validation};
 }
 function expand(){
   const f=UF[S.unit],g=WF[S.wunit],out=[];let capped=false;
