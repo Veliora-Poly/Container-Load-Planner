@@ -531,6 +531,48 @@ function sorter(items,C,o){
   const f={vol:(a,b)=>vol(b)-vol(a),list:(a,b)=>0,eff:(a,b)=>eff[b.key]-eff[a.key],effr:(a,b)=>eff[a.key]-eff[b.key],h:(a,b)=>Math.max(b.l,b.w,b.h)-Math.max(a.l,a.w,a.h)||vol(b)-vol(a)}[o];
   return items.slice().sort((a,b)=>(a.last?1:0)-(b.last?1:0)||ns(a)-ns(b)||f(a,b)||a.pi-b.pi);
 }
+function compactHybrid(res,C,prog){
+  const boxes=res.placed,SUP=C.sup==null?.7:C.sup;
+  if(boxes.length<2||boxes.some(b=>isFinite(b.maxStackKg)))return 0;
+  const overlap=(a1,a2,b1,b2)=>Math.max(0,Math.min(a2,b2)-Math.max(a1,b1));
+  const supportedByOthers=b=>boxes.some(o=>o!==b&&Math.abs(o.y+o.dy-b.y)<=E&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+o.dz)>E);
+  const valid=(b,axis,pos)=>{
+    const q={x:b.x,y:b.y,z:b.z};q[axis]=pos;
+    if(q.x<-E||q.y<-E||q.z<-E||q.x+b.dx>C.L+E||q.y+b.dy>C.H+E||q.z+b.dz>C.W+E)return false;
+    for(const o of boxes){if(o===b)continue;
+      if(q.x<o.x+o.dx-E&&q.x+b.dx>o.x+E&&q.y<o.y+o.dy-E&&q.y+b.dy>o.y+E&&q.z<o.z+o.dz-E&&q.z+b.dz>o.z+E)return false;
+    }
+    if(q.y>E){
+      let area=0;
+      for(const o of boxes){if(o===b||!o.stack||Math.abs(o.y+o.dy-q.y)>E)continue;
+        area+=overlap(q.x,q.x+b.dx,o.x,o.x+o.dx)*overlap(q.z,q.z+b.dz,o.z,o.z+o.dz);
+      }
+      if(area+1e-6<SUP*b.dx*b.dz)return false;
+    }
+    return true;
+  };
+  let moved=0;
+  const ordered=boxes.slice().sort((a,b)=>b.y-a.y||a.x-b.x||a.z-b.z);
+  for(let pass=0;pass<2;pass++){
+    let changed=false;
+    for(const b of ordered){
+      if(supportedByOthers(b))continue;
+      for(const axis of ['x','z','y']){
+        const current=b[axis],targets=[0];
+        for(const o of boxes){if(o===b)continue;
+          if(axis==='x'&&overlap(b.y,b.y+b.dy,o.y,o.y+o.dy)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+o.dz)>E)targets.push(o.x+o.dx);
+          if(axis==='z'&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.y,b.y+b.dy,o.y,o.y+o.dy)>E)targets.push(o.z+o.dz);
+          if(axis==='y'&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+b.dz)>E)targets.push(o.y+o.dy);
+        }
+        const cand=[...new Set(targets.filter(v=>v<current-E&&v>=-E).map(v=>Math.max(0,v)))].sort((a,b)=>a-b).slice(0,12);
+        for(const pos of cand){if(valid(b,axis,pos)){b[axis]=pos;moved++;changed=true;break}}
+      }
+    }
+    if(!changed)break;
+    prog('Compacting layout: pass '+(pass+1)+' of 2');
+  }
+  return moved;
+}
 function job(d,prog){
   const {items,C,mode,presets}=d,tpl=[],seenK=new Set();
   items.forEach(it=>{if(!seenK.has(it.pi)){seenK.add(it.pi);tpl.push(it)}});
@@ -571,7 +613,9 @@ function job(d,prog){
       if(better(q,bestMeta)){best=r;bestMeta=q}
     }
     res=best||pack(sorter(items,C,'vol'),C,'free',tpl);
-    how='hybrid optimized: aligned rows and mixed-size gap filling';
+    const compacted=compactHybrid(res,C,prog);
+    res.compacted=compacted;
+    how='hybrid optimized: aligned rows, mixed-size gap filling and local compaction';
   }
   else{const os=mode==='list'?['list']:Object.keys(ORD),tries=[];os.forEach(o=>['auto','tube'].forEach(pf=>tries.push([o,pf])));
     let bv=-1;
