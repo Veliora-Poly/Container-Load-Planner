@@ -566,7 +566,7 @@ function job(d,prog){
     let bv=-1;
     for(let i=0;i<tries.length;i++){const [o,pf]=tries[i];prog('Trying loading plan '+(i+1)+' of '+tries.length);const r=pack(sorter(items,C,o),{...C,pref:pf},'rows');const v=volOf(r);if(v>bv+1e-6){bv=v;bo=tries[i]}if(!r.left.length)break}
     res=pack(sorter(items,C,bo[0]),{...C,pref:bo[1]},'rows',tpl);
-    if(!res.left.length&&res.room){const ks=Object.keys(res.room).filter(k=>res.room[k]>0);ks.forEach((k,j)=>{const t=tpl.find(x=>x.pi==k);let n=res.room[k],ok=0;
+    if(mode!=='hybrid'&&!res.left.length&&res.room){const ks=Object.keys(res.room).filter(k=>res.room[k]>0);ks.forEach((k,j)=>{const t=tpl.find(x=>x.pi==k);let n=res.room[k],ok=0;
       prog('Checking top-up room '+(j+1)+' of '+ks.length);
       for(let it=0;it<6&&n>ok;it++){const add=Array.from({length:n},()=>({...t})),r=pack(sorter(items.concat(add),C,bo[0]),{...C,pref:bo[1]},'rows');
         if(!r.left.length){ok=n;break}n=Math.max(ok,n-Math.max(1,r.left.length))}
