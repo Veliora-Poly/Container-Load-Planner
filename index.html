@@ -562,7 +562,7 @@ function compactHybrid(res,C,prog){
         for(const o of boxes){if(o===b)continue;
           if(axis==='x'&&overlap(b.y,b.y+b.dy,o.y,o.y+o.dy)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+o.dz)>E)targets.push(o.x+o.dx);
           if(axis==='z'&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.y,b.y+b.dy,o.y,o.y+o.dy)>E)targets.push(o.z+o.dz);
-          if(axis==='y'&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+b.dz)>E)targets.push(o.y+o.dy);
+          if(axis==='y'&&overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)>E&&overlap(b.z,b.z+b.dz,o.z,o.z+o.dz)>E)targets.push(o.y+o.dy);
         }
         const cand=[...new Set(targets.filter(v=>v<current-E&&v>=-E).map(v=>Math.max(0,v)))].sort((a,b)=>a-b).slice(0,12);
         for(const pos of cand){if(valid(b,axis,pos)){b[axis]=pos;moved++;changed=true;break}}
