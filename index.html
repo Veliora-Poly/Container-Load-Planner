@@ -405,13 +405,14 @@ function tubePlan(it,C,Lr,q){
 
 
 function pack(items,C,mode,probe){
-  const SUP=C.sup==null?.7:C.sup;
+  const SUP=C.sup==null?.7:C.sup,hasStackLimits=items.some(x=>isFinite(x.maxStackKg));
   let pts=[{x:0,y:0,z:0}],dirty=false,front=0,stamp=0;const P=[],left=[],pat={},G=[],BS=25;let kg=0,overW=0;
   const ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
   const okW=it=>kg+it.kg<=C.maxKg+1e-6;
   const near=(x1,x2,cb)=>{stamp++;const a=Math.max(0,Math.floor(x1/BS)),z=Math.floor(x2/BS);for(let i=a;i<=z;i++){const arr=G[i];if(!arr)continue;for(const o of arr){if(o._s===stamp)continue;o._s=stamp;if(cb(o))return true}}return false};
   const hit=(x,y,z,dx,dy,dz)=>near(x+E,x+dx-E,b=>x<b.x+b.dx-E&&x+dx>b.x+E&&y<b.y+b.dy-E&&y+dy>b.y+E&&z<b.z+b.dz-E&&z+dz>b.z+E);
   const loadSafe=(it,q)=>{
+    if(!hasStackLimits)return true;
     const all=P.concat([{x:q.x,y:q.y,z:q.z,dx:q.dx,dy:q.dy,dz:q.dz,kg:it.kg,maxStackKg:it.maxStackKg==null?Infinity:it.maxStackKg,stack:it.stack}]);
     const incoming=new Map();let valid=true;
     all.slice().sort((a,b)=>b.y-a.y).forEach(b=>{
