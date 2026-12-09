@@ -605,13 +605,32 @@ function repackHybridLayers(res,C,prog){
       for(const o of boxes){if(o===b)continue;xs.add(Math.max(0,o.x+o.dx));xs.add(Math.max(0,o.x-b.dx));zs.add(Math.max(0,o.z+o.dz));zs.add(Math.max(0,o.z-b.dz))}
       const xa=[...xs].filter(x=>x+b.dx<=C.L+E).sort((a,b)=>a-b).slice(0,70);
       const za=[...zs].filter(z=>z+b.dz<=C.W+E).sort((a,b)=>a-b).slice(0,70);
-      let chosen=null,tries=0;
-      outer:for(const x of xa)for(const z of za){
-        if(++tries>1800)break outer;
+      const candidates=[];
+      for(const x of xa)for(const z of za){
         const q={x,y:b.y,z,dx:b.dx,dy:b.dy,dz:b.dz};
+        const near=placed.concat(fixed).filter(o=>Math.abs(o.y-b.y)<=E);
+        let contact=0;
+        for(const o of near){
+          const oy=overlap(q.y,q.y+q.dy,o.y,o.y+o.dy);
+          const ox=overlap(q.x,q.x+q.dx,o.x,o.x+o.dx);
+          const oz=overlap(q.z,q.z+q.dz,o.z,o.z+o.dz);
+          if(oy>E){
+            if(Math.abs(q.x+q.dx-o.x)<=E||Math.abs(o.x+o.dx-q.x)<=E)contact+=oy*oz;
+            if(Math.abs(q.z+q.dz-o.z)<=E||Math.abs(o.z+o.dz-q.z)<=E)contact+=oy*ox;
+          }
+        }
+        const edge=(q.x+q.dx)+(q.z+q.dz);
+        const drift=Math.abs(q.x-b.x)+Math.abs(q.z-b.z);
+        candidates.push({q,contact,edge,drift});
+      }
+      candidates.sort((a,b)=>b.contact-a.contact||a.edge-b.edge||a.drift-b.drift);
+      let chosen=null,checked=0;
+      for(const c of candidates){
+        if(++checked>120)break;
+        const q=c.q;
         if(collides(q,b,fixed)||collides(q,b,placed))continue;
-        if(!supported({...b,x,z},fixed.concat(placed)))continue;
-        chosen=q;break outer;
+        if(!supported({...b,x:q.x,z:q.z},fixed.concat(placed)))continue;
+        chosen=q;break;
       }
       if(!chosen){ok=false;break}
       b.x=chosen.x;b.z=chosen.z;placed.push(b);
