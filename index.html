@@ -601,17 +601,20 @@ function job(d,prog){
       (Math.abs(a.volume-b.volume)<=1e-6&&(a.front<b.front-1e-6||
       (Math.abs(a.front-b.front)<=1e-6&&(a.contact>b.contact+1e-6||
       (Math.abs(a.contact-b.contact)<=1e-6&&a.alignment<b.alignment)))));
+    const totalTrials=7;
     for(const o of orders){
       const sorted=sorter(items,C,o);
-      for(const pf of ['auto','tube']){
-        trial++;prog('Hybrid pattern '+trial+' of 15: '+ORD[o]);
-        const r=pack(sorted,{...C,pref:pf},'rows',tpl),q=quality(r);
-        if(better(q,bestMeta)){best=r;bestMeta=q}
-      }
-      trial++;prog('Hybrid pattern '+trial+' of 15: mixed-size gap filling');
-      const r=pack(sorted,C,'free',tpl),q=quality(r);
+      trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': '+ORD[o]);
+      const r=pack(sorted,{...C,pref:'auto'},'rows',tpl),q=quality(r);
       if(better(q,bestMeta)){best=r;bestMeta=q}
     }
+    const volSorted=sorter(items,C,'vol');
+    trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': tube rows');
+    const tube=pack(volSorted,{...C,pref:'tube'},'rows',tpl),tubeQ=quality(tube);
+    if(better(tubeQ,bestMeta)){best=tube;bestMeta=tubeQ}
+    trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': mixed-size free placement');
+    const free=pack(volSorted,C,'free',tpl),freeQ=quality(free);
+    if(better(freeQ,bestMeta)){best=free;bestMeta=freeQ}
     res=best||pack(sorter(items,C,'vol'),C,'free',tpl);
     const compacted=compactHybrid(res,C,prog);
     res.compacted=compacted;
@@ -742,7 +745,7 @@ function showSeq(n){
 $('preset').innerHTML=Object.entries(PRE).map(([k,p])=>'<option value="'+k+'">'+p.n+'</option>').join('')+'<option value="custom">Custom size</option>';
 function fillContainer(){
   $('preset').value=S.preset in PRE?S.preset:'custom';$('unit').value=S.unit;$('wunit').value=S.wunit;
-  $('mode').value=S.mode==='free'||S.mode==='list'?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=num(S.Door.W)>0?rnd(num(S.Door.W)/UF[S.unit],S.unit):'';$('dH').value=num(S.Door.H)>0?rnd(num(S.Door.H)/UF[S.unit],S.unit):'';
+  $('mode').value=['free','list','hybrid'].includes(S.mode)?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=num(S.Door.W)>0?rnd(num(S.Door.W)/UF[S.unit],S.unit):'';$('dH').value=num(S.Door.H)>0?rnd(num(S.Door.H)/UF[S.unit],S.unit):'';
   $('unitNote').textContent='Length × width × height in '+S.unit+', weight per unit in '+S.wunit;
 }
 function cardHTML(it,i){
