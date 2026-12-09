@@ -573,6 +573,54 @@ function compactHybrid(res,C,prog){
   }
   return moved;
 }
+function repackHybridLayers(res,C,prog){
+  const boxes=res.placed;
+  if(boxes.length<2||boxes.some(b=>isFinite(b.maxStackKg)))return 0;
+  const overlap=(a1,a2,b1,b2)=>Math.max(0,Math.min(a2,b2)-Math.max(a1,b1));
+  const collides=(q,b,others)=>others.some(o=>q.x<o.x+o.dx-E&&q.x+q.dx>o.x+E&&q.y<o.y+o.dy-E&&q.y+q.dy>o.y+E&&q.z<o.z+o.dz-E&&q.z+q.dz>o.z+E);
+  const supported=(b,list)=>{
+    if(b.y<=E)return true;
+    let area=0,bad=false;
+    for(const o of list){if(o===b||Math.abs(o.y+o.dy-b.y)>E)continue;
+      const a=overlap(b.x,b.x+b.dx,o.x,o.x+o.dx)*overlap(b.z,b.z+b.dz,o.z,o.z+o.dz);
+      if(a>E){if(!o.stack)bad=true;area+=a}
+    }
+    return !bad&&area+1e-6>=((C.sup==null?.7:C.sup)*b.dx*b.dz);
+  };
+  const allSupported=list=>list.every(b=>supported(b,list));
+  const layers=[];
+  boxes.forEach(b=>{let g=layers.find(x=>Math.abs(x.y-b.y)<=E);if(!g){g={y:b.y,items:[]};layers.push(g)}g.items.push(b)});
+  layers.sort((a,b)=>b.y-a.y);
+  let moved=0;
+  for(let li=0;li<layers.length;li++){
+    const layer=layers[li],group=layer.items;
+    if(group.length<2)continue;
+    const originals=group.map(b=>({b,x:b.x,z:b.z}));
+    const fixed=boxes.filter(b=>!group.includes(b));
+    const placed=[];
+    const ordered=group.slice().sort((a,b)=>b.dx*b.dz-a.dx*a.dz||b.dx-a.dx||b.dz-a.dz);
+    let ok=true;
+    for(const b of ordered){
+      const xs=new Set([0,b.x]),zs=new Set([0,b.z]);
+      for(const o of boxes){if(o===b)continue;xs.add(Math.max(0,o.x+o.dx));xs.add(Math.max(0,o.x-b.dx));zs.add(Math.max(0,o.z+o.dz));zs.add(Math.max(0,o.z-b.dz))}
+      const xa=[...xs].filter(x=>x+b.dx<=C.L+E).sort((a,b)=>a-b).slice(0,70);
+      const za=[...zs].filter(z=>z+b.dz<=C.W+E).sort((a,b)=>a-b).slice(0,70);
+      let chosen=null,tries=0;
+      outer:for(const x of xa)for(const z of za){
+        if(++tries>1800)break outer;
+        const q={x,y:b.y,z,dx:b.dx,dy:b.dy,dz:b.dz};
+        if(collides(q,b,fixed)||collides(q,b,placed))continue;
+        if(!supported({...b,x,z},fixed.concat(placed)))continue;
+        chosen=q;break outer;
+      }
+      if(!chosen){ok=false;break}
+      b.x=chosen.x;b.z=chosen.z;placed.push(b);
+    }
+    if(ok&&allSupported(boxes)){moved+=group.filter((b,i)=>Math.abs(b.x-originals[i].x)>E||Math.abs(b.z-originals[i].z)>E).length;prog('Repacking layer '+(li+1)+' of '+layers.length)}
+    else originals.forEach(o=>{o.b.x=o.x;o.b.z=o.z});
+  }
+  return moved;
+}
 function job(d,prog){
   const {items,C,mode,presets}=d,tpl=[],seenK=new Set();
   items.forEach(it=>{if(!seenK.has(it.pi)){seenK.add(it.pi);tpl.push(it)}});
@@ -617,7 +665,8 @@ function job(d,prog){
     if(better(freeQ,bestMeta)){best=free;bestMeta=freeQ}
     res=best||pack(sorter(items,C,'vol'),C,'free',tpl);
     const compacted=compactHybrid(res,C,prog);
-    res.compacted=compacted;
+    const layerMoved=repackHybridLayers(res,C,prog);
+    res.compacted=compacted;res.layerRepacked=layerMoved;
     how='hybrid optimized: aligned rows, mixed-size gap filling and local compaction';
   }
   else{const os=mode==='list'?['list']:Object.keys(ORD),tries=[];os.forEach(o=>['auto','tube'].forEach(pf=>tries.push([o,pf])));
@@ -820,7 +869,7 @@ function rowText(i,res,short){
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
 const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
-  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
     w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
