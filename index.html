@@ -411,9 +411,28 @@ function pack(items,C,mode,probe){
   const okW=it=>kg+it.kg<=C.maxKg+1e-6;
   const near=(x1,x2,cb)=>{stamp++;const a=Math.max(0,Math.floor(x1/BS)),z=Math.floor(x2/BS);for(let i=a;i<=z;i++){const arr=G[i];if(!arr)continue;for(const o of arr){if(o._s===stamp)continue;o._s=stamp;if(cb(o))return true}}return false};
   const hit=(x,y,z,dx,dy,dz)=>near(x+E,x+dx-E,b=>x<b.x+b.dx-E&&x+dx>b.x+E&&y<b.y+b.dy-E&&y+dy>b.y+E&&z<b.z+b.dz-E&&z+dz>b.z+E);
+  const loadSafe=(it,q)=>{
+    const all=P.concat([{x:q.x,y:q.y,z:q.z,dx:q.dx,dy:q.dy,dz:q.dz,kg:it.kg,maxStackKg:it.maxStackKg==null?Infinity:it.maxStackKg,stack:it.stack}]);
+    const incoming=new Map();let valid=true;
+    all.slice().sort((a,b)=>b.y-a.y).forEach(b=>{
+      if(!valid)return;
+      const above=incoming.get(b)||0,limit=b.maxStackKg==null?Infinity:b.maxStackKg;
+      if(above>limit+1e-6){valid=false;return}
+      if(b.y>E){
+        const supports=[];let area=0;
+        for(const o of all){
+          if(o===b||Math.abs(o.y+o.dy-b.y)>E)continue;
+          const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);
+          if(ox>E&&oz>E){const a=ox*oz;supports.push([o,a]);area+=a}
+        }
+        if(area>0){const total=b.kg+above;supports.forEach(([o,a])=>incoming.set(o,(incoming.get(o)||0)+total*a/area))}
+      }
+    });
+    return valid;
+  };
   const sup=(x,y,z,dx,dz)=>{if(y<=E)return true;let a=0,bad=false;near(x+E,x+dx-E,b=>{if(Math.abs(b.y+b.dy-y)>E)return false;const ox=ov(x,x+dx,b.x,b.x+b.dx),oz=ov(z,z+dz,b.z,b.z+b.dz);if(ox>E&&oz>E){if(!b.stack){bad=true;return true}a+=ox*oz}return false});return !bad&&a>=SUP*dx*dz-1e-6};
   function find(it,limX){
-    const os=orients(it,C);let best=null;
+    const os=orients(it,C);let best=null,stackBlocked=false;
     if(dirty){pts.sort((a,b)=>a.x-b.x||a.y-b.y||a.z-b.z);dirty=false}
     const lx=Math.min(C.L,limX)+E;
     for(const p0 of pts){
@@ -428,9 +447,12 @@ function pack(items,C,mode,probe){
           if(my<p.y-E)p.y=my;else if(mz<p.z-E)p.z=mz;else break}
         if(best&&Math.abs(p.x-best.x)<=E&&(p.y>best.y+E||(Math.abs(p.y-best.y)<=E&&(p.z>best.z+E||(Math.abs(p.z-best.z)<=E&&dx>=best.dx)))))continue;
         if(!sup(p.x,p.y,p.z,dx,dz))continue;
-        best={x:p.x,y:p.y,z:p.z,dx,dy,dz};
+        const candidate={x:p.x,y:p.y,z:p.z,dx,dy,dz};
+        if(!loadSafe(it,candidate)){stackBlocked=true;continue}
+        best=candidate;
       }
     }
+    if(!best&&stackBlocked)it.stackFail=true;
     return best;
   }
   function prj(q,ax){
@@ -440,7 +462,7 @@ function pack(items,C,mode,probe){
     return {...q,[ax]:m};
   }
   function add(it,q){
-    const b={pi:it.pi,x:q.x,y:q.y,z:q.z,dx:q.dx,dy:q.dy,dz:q.dz,kg:it.kg,stack:it.stack,ph:q.ph,_s:0};
+    const b={pi:it.pi,x:q.x,y:q.y,z:q.z,dx:q.dx,dy:q.dy,dz:q.dz,kg:it.kg,maxStackKg:it.maxStackKg==null?Infinity:it.maxStackKg,stack:it.stack,ph:q.ph,_s:0};
     P.push(b);kg+=it.kg;front=Math.max(front,b.x+b.dx);
     for(let i=Math.floor(b.x/BS),e=Math.floor((b.x+b.dx-E)/BS);i<=e;i++)(G[i]||(G[i]=[])).push(b);
     for(const q of [{x:b.x+b.dx,y:b.y,z:b.z},{x:b.x,y:b.y+b.dy,z:b.z},{x:b.x,y:b.y,z:b.z+b.dz}]){pts.push(q);for(const ax of ['x','y','z']){const r=prj(q,ax);if(r[ax]<q[ax]-E)pts.push(r)}}
@@ -457,7 +479,7 @@ function pack(items,C,mode,probe){
     if(mode!=='free'){
       const fr=front;
       while(fr>0&&q.length&&okW(q[0])){const b=find(q[0],fr);if(!b)break;b.ph=1;add(q.shift(),b)}
-      let tubeUsed=false;const tp=q.length&&q[0].stack&&front<C.L-E?tubePlan(q[0],C,C.L-front,q.length):null;
+      let tubeUsed=false;const hasStackLimits=items.some(x=>isFinite(x.maxStackKg));const tp=q.length&&q[0].stack&&!hasStackLimits&&front<C.L-E?tubePlan(q[0],C,C.L-front,q.length):null;
       if(tp){
         const x0=front;let take=tp.cartons.map(c=>({...c,x:c.x+x0}));
         for(let rd=0;rd<6;rd++){const keep=take.filter(a=>{if(a.y<=E)return true;let s2=0;for(const b of take){if(b===a||Math.abs(b.y+b.dy-a.y)>E)continue;const ox=ov(a.x,a.x+a.dx,b.x,b.x+b.dx),oz=ov(a.z,a.z+a.dz,b.z,b.z+b.dz);if(ox>E&&oz>E)s2+=ox*oz}return s2>=SUP*a.dx*a.dz-1e-6});if(keep.length===take.length)break;take=keep}
@@ -480,7 +502,8 @@ function pack(items,C,mode,probe){
           if(!L)break;
           for(const r of L.rects){if(!q.length)break;if(!okW(q[0]))break rows;
             const x=L.x,y=r.y,zz=L.z+r.z;if(hit(x,y,zz,L.dx,r.dy,r.dz)||!sup(x,y,zz,L.dx,r.dz))continue;
-            add(q.shift(),{x,y,z:zz,dx:L.dx,dy:r.dy,dz:r.dz,ph:2})}
+            const candidate={x,y,z:zz,dx:L.dx,dy:r.dy,dz:r.dz};if(!loadSafe(q[0],candidate)){q[0].stackFail=true;continue}
+            add(q.shift(),{...candidate,ph:2})}
           L.x+=L.dx;
         }
       }
@@ -543,8 +566,8 @@ function expand(){
     const l=num(it.l)*f,w=num(it.w)*f,h=num(it.h)*f;let q=Math.floor(num(it.q));
     if(!l||!w||!h||!q)return;
     if(out.length+q>4000){q=Math.max(0,4000-out.length);capped=true}
-    const last=!!it.last,key=i+'|'+l+'|'+w+'|'+h+'|'+it.rot+'|'+it.stack+'|'+last;
-    for(let k=0;k<q;k++)out.push({pi:i,key,l,w,h,kg:num(it.kg)*g,rot:it.rot,stack:!!it.stack,last});
+    const last=!!it.last,key=i+'|'+l+'|'+w+'|'+h+'|'+it.rot+'|'+it.stack+'|'+num(it.maxStackLoad)+'|'+last;
+    for(let k=0;k<q;k++)out.push({pi:i,key,l,w,h,kg:num(it.kg)*g,maxStackKg:num(it.maxStackLoad)*g||Infinity,rot:it.rot,stack:!!it.stack,last});
   });
   out.sort((a,b)=>(a.stack===b.stack?0:a.stack?1:-1)||(b.l*b.w*b.h)-(a.l*a.w*a.h)||a.pi-b.pi);
   return {items:out,capped};
@@ -644,7 +667,7 @@ function fillContainer(){
 function cardHTML(it,i){
   const f=(k,lab)=>'<label>'+lab+'<input type="number" step="any" min="0" id="p'+i+k+'" data-i="'+i+'" data-k="'+k+'" value="'+esc(it[k])+'"></label>';
   return '<div class="card'+(it.last?' lastc':'')+'"><div class="h"><input type="color" aria-label="Colour" data-i="'+i+'" data-k="color" value="'+esc(it.color)+'"><input type="text" id="p'+i+'name" aria-label="Product name" data-i="'+i+'" data-k="name" value="'+esc(it.name)+'"><button type="button" data-save="'+i+'" class="lsave">Save</button><button type="button" data-del="'+i+'" aria-label="Remove product">Remove</button></div>'+
-  '<div class="dims">'+f('l','Length')+f('w','Width')+f('h','Height')+f('q','Quantity')+f('kg','Weight')+'</div>'+
+  '<div class="dims">'+f('l','Length')+f('w','Width')+f('h','Height')+f('q','Quantity')+f('kg','Weight')+'</div>'+'<div class="row">'+f('maxStackLoad','Max stacking load ('+S.wunit+')')+'</div>'+
   '<div class="opts"><select data-i="'+i+'" data-k="rot" aria-label="Orientation"><option value="any"'+(it.rot==='any'?' selected':'')+'>Any side down</option><option value="upright"'+(it.rot==='upright'?' selected':'')+'>This side up</option></select>'+
   '<label><input type="checkbox" data-i="'+i+'" data-k="stack"'+(it.stack?' checked':'')+'>Can carry load on top</label><label title="Loaded after all other products, so any shortfall comes from this one"><input type="checkbox" data-i="'+i+'" data-k="last"'+(it.last?' checked':'')+'>Load last, cut short if needed</label><span class="res" id="res'+i+'"></span></div><p class="rowp" id="rp'+i+'"></p></div>';
 }
@@ -669,7 +692,7 @@ $('preset').onchange=e=>{snap();const k=e.target.value;S.preset=k;if(PRE[k]){con
 ['cL','cW','cH','cKg'].forEach(id=>$(id).addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.C[{cL:'L',cW:'W',cH:'H',cKg:'kg'}[id]]=e.target.value;S.preset='custom';$('preset').value='custom';save();later()}));
 $('unit').onchange=e=>{setTimeout(renderLib,0);snap();const r=UF[S.unit]/UF[e.target.value];S.unit=e.target.value;
   ['L','W','H'].forEach(k=>S.C[k]=rnd(num(S.C[k])*r,S.unit));S.items.forEach(it=>['l','w','h'].forEach(k=>it[k]=rnd(num(it[k])*r,S.unit)));save();fillContainer();renderCards();calc()};
-$('wunit').onchange=e=>{setTimeout(renderLib,0);snap();const r=WF[S.wunit]/WF[e.target.value];S.wunit=e.target.value;S.C.kg=Math.round(num(S.C.kg)*r);S.items.forEach(it=>it.kg=Math.round(num(it.kg)*r*100)/100);save();fillContainer();renderCards();calc()};
+$('wunit').onchange=e=>{setTimeout(renderLib,0);snap();const r=WF[S.wunit]/WF[e.target.value];S.wunit=e.target.value;S.C.kg=Math.round(num(S.C.kg)*r);S.items.forEach(it=>{it.kg=Math.round(num(it.kg)*r*100)/100;if(num(it.maxStackLoad)>0)it.maxStackLoad=Math.round(num(it.maxStackLoad)*r*100)/100});save();fillContainer();renderCards();calc()};
 $('mode').onchange=e=>{snap();S.mode=e.target.value;save();calc()};
 $('target').addEventListener('input',e=>{S.target=e.target.value;save();if(last)later()});
 $('minSup').addEventListener('input',e=>{if(Date.now()-lastEdit>1500)snap();lastEdit=Date.now();S.minSup=e.target.value;save();later()});
@@ -826,6 +849,7 @@ function render(r){
   if(lp>=0&&total){const nm=esc(lname(S.items[lp].name)),others=S.items.map((x,i)=>i!==lp&&short[i]>0?esc(lname(x.name))+' ('+short[i]+')':'').filter(Boolean);
     fx.push('<p><b>Loaded last</b>: '+nm+(short[lp]>0?' takes the shortfall: '+lc[lp]+' of '+(lc[lp]+short[lp])+' load, '+short[lp]+' stay behind.':' is loaded last and fits in full.')+(others.length?' <span class="bad">Even loaded first, these don\'t all fit: '+others.join(', ')+'.</span>':'')+'</p>')}
   if(kgSum)fx.push('<p><b>Centre of gravity</b> (weight-based): X '+fmtLen(cog.x)+' from front, Y '+fmtLen(cog.y)+' above floor, Z '+fmtLen(cog.z)+' from left wall. Offset from container centre: X '+fmtLen(Math.abs(off.x))+(off.x<0?' front':' door')+', Y '+fmtLen(Math.abs(off.y))+(off.y<0?' lower':' higher')+', Z '+fmtLen(Math.abs(off.z))+(off.z<0?' left':' right')+'. '+(unbalanced?'<span class="bad">Weight is noticeably off-centre on at least one axis; consider redistributing heavy cargo.</span>':'<span class="ok">Weight is reasonably centred on all three axes.</span>')+'</p>');
+  const stackFailCount=res.left.filter(it=>it.stackFail).length;if(stackFailCount)fx.push('<p class="bad"><b>Stacking strength limit</b>: '+stackFailCount+' carton(s) could not be placed without exceeding the declared maximum stacking load.</p>');
   if(res.overW)fx.push('<p class="bad"><b>Payload limit reached</b>: '+res.overW+' unit'+(res.overW>1?'s':'')+' left out by weight, not space.</p>');
   if(tooBig.size)fx.push('<p class="bad"><b>Too large for the door profile</b>: '+[...tooBig].map(i=>esc(S.items[i].name)).join(', ')+' cannot fit this container in any allowed orientation.</p>');
   if(capped)fx.push('<p class="bad">Only the first 4,000 units are planned.</p>');
@@ -838,7 +862,7 @@ function render(r){
 function planText(){
   if(!last)return'';const L=last;
   const lines=['Container load plan','Container: '+(PRE[S.preset]?PRE[S.preset].n:'Custom')+' ('+[S.C.L,S.C.W,S.C.H].join(' × ')+' '+S.unit+', max '+S.C.kg+' '+S.wunit+')',
-  'Result: '+(L.over?L.over+" units won't fit":'all '+L.total+' units fit')+(S.items.some(x=>x.last)?' (loaded last: '+lname(S.items.find(x=>x.last).name)+')':''),'Volume used: '+(L.vol/L.cvol*100).toFixed(1)+'%   Weight: '+fmtKg(L.res.kg),...(L.cog?['Centre of gravity (X from front, Y above floor, Z from left): '+fmtLen(L.cog.x)+' / '+fmtLen(L.cog.y)+' / '+fmtLen(L.cog.z),'Offset from centre (X / Y / Z): '+fmtLen(Math.abs(L.off.x))+' / '+fmtLen(Math.abs(L.off.y))+' / '+fmtLen(Math.abs(L.off.z)),L.unbalanced?'Warning: cargo weight is off-centre on at least one axis.':'Weight is reasonably centred on all three axes.']:[]),''];
+  'Result: '+(L.over?L.over+" units won't fit":'all '+L.total+' units fit')+(S.items.some(x=>x.last)?' (loaded last: '+lname(S.items.find(x=>x.last).name)+')':''),'Volume used: '+(L.vol/L.cvol*100).toFixed(1)+'%   Weight: '+fmtKg(L.res.kg),...(L.res.left.some(it=>it.stackFail)?['Stacking strength: '+L.res.left.filter(it=>it.stackFail).length+' carton(s) blocked by maximum stacking load.']:[]),...(L.cog?['Centre of gravity (X from front, Y above floor, Z from left): '+fmtLen(L.cog.x)+' / '+fmtLen(L.cog.y)+' / '+fmtLen(L.cog.z),'Offset from centre (X / Y / Z): '+fmtLen(Math.abs(L.off.x))+' / '+fmtLen(Math.abs(L.off.y))+' / '+fmtLen(Math.abs(L.off.z)),L.unbalanced?'Warning: cargo weight is off-centre on at least one axis.':'Weight is reasonably centred on all three axes.']:[]),''];
   S.items.forEach((it,i)=>lines.push('- '+it.name+': '+[it.l,it.w,it.h].join('×')+' '+S.unit+', loaded '+L.cnt[i].n+' of '+L.tot[i]+(!L.over&&L.room&&L.room[i]?' (room for about '+L.room[i]+' more)':'')));
   return lines.join('\n');
 }
@@ -940,6 +964,7 @@ function libEntry(it){
     q:Math.floor(num(it.q)),
     rot:it.rot==='upright'?'upright':'any',
     stack:it.stack!==false,
+    maxStackLoad:r2(num(it.maxStackLoad)*g),
     color:HEX.test(it.color)?it.color:'#888888'
   };
 }
@@ -954,7 +979,7 @@ function renderLib(){
   $('lib').innerHTML=libView.length?libView.map((e,i)=>
     '<div class="lrow"><i style="background:'+(HEX.test(e.color)?e.color:'#888888')+'"></i><div><b>'+esc(lname(e.name))+'</b><small>'+
     [e.l,e.w,e.h].map(v=>rnd(num(v)*f,S.unit)).join(' × ')+' '+S.unit+' · '+
-    rnd(num(e.kg)*g,'cm')+' '+S.wunit+
+    rnd(num(e.kg)*g,'cm')+' '+S.wunit+(num(e.maxStackLoad)>0?' · max stack '+rnd(num(e.maxStackLoad)*g,'cm')+' '+S.wunit:'')+
     (e.rot==='upright'?' · this side up':'')+
     (e.stack===false?' · no load on top':'')+
     '</small></div><input type="number" min="1" step="1" aria-label="Quantity" id="lq'+i+'" value="'+(Math.floor(num(e.q))||'')+'" placeholder="Qty">'+
@@ -1007,7 +1032,7 @@ async function libDelete(e){
 }
 function libAdd(e,qty){
   const f=1/UF[S.unit],g=1/WF[S.wunit],u=S.unit;snap();
-  const it={name:lname(e.name)||'Product',l:rnd(num(e.l)*f,u),w:rnd(num(e.w)*f,u),h:rnd(num(e.h)*f,u),q:qty,kg:Math.round(num(e.kg)*g*100)/100,rot:e.rot==='upright'?'upright':'any',stack:e.stack!==false,color:HEX.test(e.color)?e.color:COLS[S.items.length%COLS.length],savedProductId:e.id||''};
+  const it={name:lname(e.name)||'Product',l:rnd(num(e.l)*f,u),w:rnd(num(e.w)*f,u),h:rnd(num(e.h)*f,u),q:qty,kg:Math.round(num(e.kg)*g*100)/100,rot:e.rot==='upright'?'upright':'any',stack:e.stack!==false,maxStackLoad:Math.round(num(e.maxStackLoad)/g*100)/100,color:HEX.test(e.color)?e.color:COLS[S.items.length%COLS.length],savedProductId:e.id||''};
   // Match a saved product by its ID, not by its display name.
   // This keeps two different products with identical names separate.
   const same=e.id
