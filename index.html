@@ -262,6 +262,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     <div class="pori" id="patOri" role="group" aria-label="How the carton stands"></div>
     <svg id="patSvg" role="img" aria-label="Your row pattern, seen from the doors"></svg>
     <div class="rowbar"><button id="patFill" class="pri" type="button">Fill the rest with this carton</button><button id="patUndo" type="button" disabled>Undo</button><button id="patClear" type="button">Clear</button></div>
+    <div class="rowbar"><label><input id="patAuto" type="checkbox"> Let the planner fill the space my rows leave (the gap at the doors and gaps inside rows) with cartons that are left over</label></div>
     <p class="note" id="patMsg" aria-live="polite"></p>
   </div>
   <div class="rowinfo" id="patInfo"></div>
@@ -761,9 +762,9 @@ function layerWalls(items,C,opt){
 /* Manual row patterns: the container is split into sections from the front wall to the doors. Each
    section has its own row, drawn by the user on the door face, repeated for a set number of rows (or as
    many as fit). A row is copied while stock lasts; any remaining cartons go into the space left. */
-function manualPack(items,C,sections,tpl){
+function manualPack(items,C,sections,tpl,auto){
   const SUP=C.sup==null?.7:C.sup,ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
-  const pool={},placed=[],info=[],pat={};let kg=0,x=0;
+  const pool={},placed=[],info=[],pat={};let kg=0,x=0,heavy=false;
   items.forEach(it=>(pool[it.pi]=pool[it.pi]||[]).push(it));
   // weight each carton carries, shared out over the cartons it rests on; true if no stacking limit is passed
   const loadOk=row=>{const inc=new Map();for(const b of row.slice().sort((a,c)=>c.y-a.y)){const above=inc.get(b)||0;if(above>b.maxStackKg+1e-6)return false;if(b.y<=E)continue;
@@ -776,7 +777,7 @@ function manualPack(items,C,sections,tpl){
     while(n<lim&&x+depth<=C.L+E){
       const row=[];
       for(const p of cells){const q=pool[p.pi];if(!q||!q.length)continue;const it=q[q.length-1];
-        if(kg+it.kg>C.maxKg+1e-6)continue;
+        if(kg+it.kg>C.maxKg+1e-6){heavy=true;continue}
         const b={pi:p.pi,x,y:p.y,z:p.z,dx:p.dx,dy:p.dy,dz:p.dz,kg:it.kg,maxStackKg:it.maxStackKg==null?Infinity:it.maxStackKg,stack:it.stack,ph:5,sec:si};
         if(b.y>E){let a=0,bad=false;for(const o of row){if(Math.abs(o.y+o.dy-b.y)>E)continue;const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E){if(!o.stack)bad=true;a+=ox*oz}}
           if(bad||a<SUP*b.dx*b.dz-1e-6)continue}
@@ -789,8 +790,9 @@ function manualPack(items,C,sections,tpl){
     Object.keys(per).forEach(k=>{(pat[k]=pat[k]||{manual:1,secs:[]}).secs.push({s:si+1,per:per[k],rows:n,depth})});
   });
   const rest=[];Object.values(pool).forEach(q=>rest.push(...q));
-  const r=pack(sorter(rest,C,'vol'),C,'free',tpl,placed);
-  Object.assign(r.pat,pat);r.manualSecs=info;
+  // only when asked: let the planner put the cartons left over into the space the rows leave
+  const r=auto?pack(sorter(rest,C,'vol'),C,'free',tpl,placed):{placed,left:rest,kg,overW:heavy?rest.length:0,pat:{},room:null};
+  Object.assign(r.pat,pat);r.manualSecs=info;r.manualAuto=!!auto;
   return r;
 }
 function job(d,prog){
@@ -799,7 +801,7 @@ function job(d,prog){
   const volOf=r=>r.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0);
   let res,how,bo=null;
   if(mode==='free'){res=pack(sorter(items,C,'vol'),C,'free',tpl);how='box by box'}
-  else if(mode==='manual'){prog('Repeating your row patterns');res=manualPack(items,C,d.pattern,tpl);const ms=res.manualSecs;how=ms.length?'your own row pattern'+(ms.length>1?'s, in '+ms.length+' sections: '+ms.map(m=>'section '+m.s+' × '+m.rows+' row'+(m.rows===1?'':'s')).join(', '):', repeated '+ms[0].rows+' time'+(ms[0].rows===1?'':'s'))+', from the front wall to the doors; cartons left over go into the space that remains':'no row pattern drawn yet, so every carton is placed box by box'}
+  else if(mode==='manual'){prog('Repeating your row patterns');res=manualPack(items,C,d.pattern,tpl,d.patAuto);const ms=res.manualSecs;how=ms.length?'your own row pattern'+(ms.length>1?'s, in '+ms.length+' sections: '+ms.map(m=>'section '+m.s+' × '+m.rows+' row'+(m.rows===1?'':'s')).join(', '):', repeated '+ms[0].rows+' time'+(ms[0].rows===1?'':'s'))+', from the front wall to the doors'+(d.patAuto?'; cartons left over go into the space that remains':'; nothing else is added, so cartons left over are shown as not fitting'):'no row pattern drawn yet'+(d.patAuto?', so every carton is placed box by box':', so nothing is loaded')}
   else if(mode==='hybrid'){
     const orders=['vol','eff','effr','h','list'];let best=null,bestMeta=null,trial=0;
     const quality=r=>{
@@ -1056,7 +1058,7 @@ function mkWorker(){
 function calc(){
   const {items,capped}=expand(),C=contCm();
   if(!C.L||!C.W||!C.H){$('vText').textContent='Enter container size';return}
-  ctx={items,capped,C};const d={id:++jobId,items,C,mode:S.mode,presets:PRESET_LIST(),pattern:S.mode==='manual'?patValid(C):null};patRender();
+  ctx={items,capped,C};const d={id:++jobId,items,C,mode:S.mode,presets:PRESET_LIST(),pattern:S.mode==='manual'?patValid(C):null,patAuto:!!S.patAuto};patRender();
   $('status').textContent='Optimising the load…';document.body.classList.add('busy');
   if(worker===null&&!calc.noW){worker=mkWorker();if(!worker)calc.noW=true}
   if(worker){if(busy){worker.terminate();worker=mkWorker()}busy=true;worker.postMessage(d)}
@@ -1126,7 +1128,7 @@ function patRender(){
   if(patGhost){const q=patGhost.q,X=C.W-q.z-q.dz,Y=C.H-q.y-q.dy,ok=!patGhost.why;
     g+='<rect class="g" x="'+X.toFixed(2)+'" y="'+Math.max(Y,-1).toFixed(2)+'" width="'+q.dz.toFixed(2)+'" height="'+q.dy.toFixed(2)+'" fill="'+(ok?esc(col):'#c8102e')+'" fill-opacity=".45" stroke="'+(ok?'#10202c':'#c8102e')+'"/>'}
   const sv=$('patSvg');sv.setAttribute('viewBox','-2 -4 '+(C.W+4)+' '+(C.H+6));sv.innerHTML=g;
-  $('patUndo').disabled=!patHist.length;$('patClear').disabled=!pat.length;$('patFill').disabled=!os.length;
+  $('patUndo').disabled=!patHist.length;$('patClear').disabled=!pat.length;$('patFill').disabled=!os.length;$('patAuto').checked=!!S.patAuto;
   // summary: this section, then the whole container
   let h='';
   if(!pat.length)h+='<p><b>Section '+(patAct+1)+' has no cartons yet.</b></p><p class="note">Click the door face to drop in the first carton, or press <b>Fill the rest with this carton</b> to fill the whole face with the selected product and orientation.</p>';
@@ -1140,7 +1142,9 @@ function patRender(){
     if(greedy>=0)h+='<p class="bad">Section '+(greedy+1)+' fills the rest of the container, so the sections after it get no rows unless its stock runs out. Set how many rows it should have.</p>'}
   const lost=patSecs().reduce((a,s)=>a+(s.cells||[]).length,0)-secs.reduce((a,s)=>a+s.cells.length,0);
   if(lost>0)h+='<p class="bad">'+lost+' carton'+(lost>1?'s were':' was')+' left out because the product size or the container changed.</p>';
-  if(!secs.some(s=>s.cells.length))h+='<p class="note">Until you draw a row, cartons are placed box by box.</p>';
+  const gap=C.L-lay[lay.length-1].x1;
+  if(secs.some(s=>s.cells.length)&&gap>1)h+='<p class="note"><b>'+dim(gap)+' '+u+'</b> of floor is left at the doors after your rows. '+(S.patAuto?'The planner fills it with cartons that are left over.':'To use it, add a last section with a row that is '+dim(gap)+' '+u+' deep or less, for example a carton standing on a shorter side, or let the planner fill it.')+'</p>';
+  if(!secs.some(s=>s.cells.length))h+='<p class="note">Until you draw a row, '+(S.patAuto?'cartons are placed box by box.':'nothing is loaded.')+'</p>';
   $('patInfo').innerHTML=h;
 }
 function patPoint(e){const sv=$('patSvg'),pt=sv.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const m=sv.getScreenCTM();if(!m)return null;const r=pt.matrixTransform(m.inverse()),C=contCm();return {z:C.W-r.x,y:C.H-r.y,C}}
@@ -1162,6 +1166,7 @@ $('patFill').onclick=()=>{const C=contCm(),o=patCur(C);if(!o)return;const pat=pa
     if(!best)break;pat.push({pi:o.pi,dx:o.dx,dy:o.dy,dz:o.dz,y:best.y,z:best.z,stack:o.stack});n++}
   if(!n){patMsg('No more of this carton fits in the row.',true);return}
   patSet(pat,n+' carton'+(n>1?'s':'')+' added.')};
+$('patAuto').onchange=e=>{S.patAuto=e.target.checked;patCommit(S.patAuto?'The planner now fills the space your rows leave.':'Only your rows are loaded now.')};
 $('patUndo').onclick=()=>{if(!patHist.length)return;const h=JSON.parse(patHist.pop());S.patterns=h.p;patAct=h.a;patCommit('')};
 $('patClear').onclick=()=>{if(!patCells(contCm()).length)return;patSet([],'Section '+(patAct+1)+' cleared. Undo brings it back.')};
 $('patSecs').onclick=e=>{const b=e.target.closest('button');if(!b)return;
@@ -1275,7 +1280,7 @@ function render(r){
   if(capped)fx.push('<p class="bad">Only the first 4,000 units are planned.</p>');
   const sg=r.sugg;
   if(sg)fx.push('<p class="note">'+(sg.fail?'<span class="bad">Some cargo does not fit any standard container.</span>':sg.n?'<b>No single container fits</b>: about '+sg.n+' × '+PRE[sg.k].n+' needed.':sg.k===S.preset?'<b>Right size</b>: this is the smallest standard dry container that holds everything.':'<b>Smallest dry container that fits all</b>: '+PRE[sg.k].n+'.')+'</p>');
-  fx.push('<p class="note"><b>Method</b>: '+esc(r.how)+'. '+(S.mode==='manual'?'Each section'+"'"+'s row is copied exactly into its rows while stock lasts; a section that runs out of stock ends early and the next one starts. A carton is skipped in a row if the cartons it should rest on ran out.':S.mode==='free'?'Each unit goes into the deepest, lowest free spot, front wall to doors.':'Each product is loaded in rows from the front wall to the doors. Each row\'s face is filled like a pallet pattern, mixing carton orientations and splitting the width into lanes. Where it fits more, the face is split into blocks that each run the length with their own mix of row depths, so no gap is left at the doors. Before opening its own rows, a product first fills leftover room in the previous product\'s last row. A final pass drops any leftover cartons, smallest first, into whatever gaps remain.')+' Items that cannot carry load go first, and every stacked unit rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>');
+  fx.push('<p class="note"><b>Method</b>: '+esc(r.how)+'. '+(S.mode==='manual'?'Each section'+"'"+'s row is copied exactly into its rows while stock lasts; a section that runs out of stock ends early and the next one starts. A carton is skipped in a row if the cartons it should rest on ran out. '+(S.patAuto?'You let the planner fill the space your rows leave with the cartons left over.':'The planner adds nothing of its own; switch on "Let the planner fill the space my rows leave" in the pattern editor if you want it to.'):S.mode==='free'?'Each unit goes into the deepest, lowest free spot, front wall to doors.':'Each product is loaded in rows from the front wall to the doors. Each row\'s face is filled like a pallet pattern, mixing carton orientations and splitting the width into lanes. Where it fits more, the face is split into blocks that each run the length with their own mix of row depths, so no gap is left at the doors. Before opening its own rows, a product first fills leftover room in the previous product\'s last row. A final pass drops any leftover cartons, smallest first, into whatever gaps remain.')+' Items that cannot carry load go first, and every stacked unit rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>');
   $('facts').innerHTML=fx.join('');
   last={items,res,C,over,total,vol,cvol,cnt,tot,extra,room,cog,off,unbalanced};
 }
