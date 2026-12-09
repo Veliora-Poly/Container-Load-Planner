@@ -130,6 +130,14 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 #rowSvg rect.c{stroke:#1b2730;stroke-width:.6}#rowSvg rect.bk{opacity:.5}#rowSvg text{font-family:Barlow,system-ui,sans-serif;fill:#10202c;pointer-events:none}
 .rowinfo{display:grid;gap:10px;align-content:start}.rowinfo p{margin:0}.rowinfo ul{margin:0;padding-left:18px}.rowinfo li{margin:2px 0}
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+#patSec[hidden]{display:none}
+.pori{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.pori button{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 10px;font-size:14px;text-align:left}
+.pori button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc)}
+.pori svg{flex:none}
+#patSvg{width:100%;max-height:min(62vh,520px);display:block;background:var(--scene);border-radius:8px;cursor:crosshair;touch-action:manipulation}
+#patSvg rect.c{stroke:#1b2730;stroke-width:.6}#patSvg rect.g{stroke-width:1.2;stroke-dasharray:3 2;pointer-events:none}#patSvg text{font-family:Barlow,system-ui,sans-serif;fill:#10202c;pointer-events:none}
+#patMsg.bad{color:var(--bad)}
 @media(max-width:980px){.rows{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:980px){.work{grid-template-columns:minmax(0,1fr)}.view{border-right:0;position:static}#vp{height:clamp(340px,58vh,560px)}.top{grid-template-columns:minmax(0,1fr)}.verdict{justify-content:flex-start}.verdict .big{flex-basis:100%}.plan{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){#vp{height:52svh;min-height:320px}.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dims{grid-template-columns:repeat(3,minmax(0,1fr))}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mut)}}
@@ -207,7 +215,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
         <label style="flex:2 1 180px">Type<select id="preset"></select></label>
         <label style="flex:1 1 80px">Size unit<select id="unit"><option>cm</option><option>mm</option><option>in</option></select></label>
         <label style="flex:1 1 80px">Weight unit<select id="wunit"><option>kg</option><option>lb</option></select></label>
-        <label style="flex:1 1 100%">Packing style<select id="mode"><option value="best">Maximum fill: rows, best of 5 loading orders</option><option value="list">Rows in the order the products are listed</option><option value="free">Box by box, best fit anywhere</option><option value="hybrid">Hybrid optimized: aligned rows + mixed-size gap filling</option></select></label>
+        <label style="flex:1 1 100%">Packing style<select id="mode"><option value="best">Maximum fill: rows, best of 5 loading orders</option><option value="list">Rows in the order the products are listed</option><option value="free">Box by box, best fit anywhere</option><option value="hybrid">Hybrid optimized: aligned rows + mixed-size gap filling</option><option value="manual">My own row pattern: design it below the 3D view</option></select></label>
       </div>
       <div class="cgrid" style="margin-top:8px">
         <label>Inside length<input id="cL" type="number" step="any" min="0"></label>
@@ -238,6 +246,18 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   </aside>
 </main>
 
+<section class="band rows" id="patSec" hidden>
+  <div>
+    <h2>My row pattern</h2>
+    <p class="note" style="margin-top:6px">Design one row, seen from the doors. Pick a product and how the carton stands, then click the door face to drop it in; it falls onto the floor or the cartons below. Click a carton to take it out. The planner repeats this row from the front wall to the doors.</p>
+    <div class="rowbar"><label style="flex:1 1 220px">Product<select id="patProd"></select></label></div>
+    <div class="pori" id="patOri" role="group" aria-label="How the carton stands"></div>
+    <svg id="patSvg" role="img" aria-label="Your row pattern, seen from the doors"></svg>
+    <div class="rowbar"><button id="patFill" class="pri" type="button">Fill the rest with this carton</button><button id="patUndo" type="button" disabled>Undo</button><button id="patClear" type="button">Clear</button></div>
+    <p class="note" id="patMsg" aria-live="polite"></p>
+  </div>
+  <div class="rowinfo" id="patInfo"></div>
+</section>
 <section class="band rows" id="rowsSec">
   <div>
     <h2>Row by row</h2>
@@ -730,12 +750,42 @@ function layerWalls(items,C,opt){
   types.forEach(t=>left.push(...t.list));
   return {placed,left};
 }
+/* Manual row pattern: the user draws one row on the door face; it is repeated from the front wall
+   to the doors while stock lasts, then any remaining cartons go into the space left. */
+function manualPack(items,C,pattern,tpl){
+  const SUP=C.sup==null?.7:C.sup,ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
+  const pat=(pattern||[]).slice().sort((a,b)=>a.y-b.y||a.z-b.z),pool={},per={},placed=[];let kg=0,rows=0;
+  items.forEach(it=>(pool[it.pi]=pool[it.pi]||[]).push(it));
+  pat.forEach(p=>{per[p.pi]=(per[p.pi]||0)+1});
+  const depth=pat.reduce((m,p)=>Math.max(m,p.dx),0);
+  // weight each carton carries, shared out over the cartons it rests on; true if no stacking limit is passed
+  const loadOk=row=>{const inc=new Map();for(const b of row.slice().sort((a,c)=>c.y-a.y)){const above=inc.get(b)||0;if(above>b.maxStackKg+1e-6)return false;if(b.y<=E)continue;
+      const sp=[];let ar=0;for(const o of row){if(o===b||Math.abs(o.y+o.dy-b.y)>E)continue;const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E){sp.push([o,ox*oz]);ar+=ox*oz}}
+      sp.forEach(([o,a])=>inc.set(o,(inc.get(o)||0)+(b.kg+above)*a/ar))}return true};
+  if(depth>0)for(let x=0;x+depth<=C.L+E;x+=depth){
+    const row=[];
+    for(const p of pat){const q=pool[p.pi];if(!q||!q.length)continue;const it=q[q.length-1];
+      if(kg+it.kg>C.maxKg+1e-6)continue;
+      const b={pi:p.pi,x,y:p.y,z:p.z,dx:p.dx,dy:p.dy,dz:p.dz,kg:it.kg,maxStackKg:it.maxStackKg==null?Infinity:it.maxStackKg,stack:it.stack,ph:5};
+      if(b.y>E){let a=0,bad=false;for(const o of row){if(Math.abs(o.y+o.dy-b.y)>E)continue;const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E){if(!o.stack)bad=true;a+=ox*oz}}
+        if(bad||a<SUP*b.dx*b.dz-1e-6)continue}
+      row.push(b);if(!loadOk(row)){row.pop();continue}
+      q.pop();kg+=it.kg;placed.push(b)}
+    if(!row.length)break;rows++;
+  }
+  const rest=[];Object.values(pool).forEach(q=>rest.push(...q));
+  const r=pack(sorter(rest,C,'vol'),C,'free',tpl,placed);
+  Object.keys(per).forEach(k=>{r.pat[k]={manual:1,per:per[k],rows,depth}});
+  r.manualRows=rows;
+  return r;
+}
 function job(d,prog){
   const {items,C,mode,presets}=d,tpl=[],seenK=new Set();
   items.forEach(it=>{if(!seenK.has(it.pi)){seenK.add(it.pi);tpl.push(it)}});
   const volOf=r=>r.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0);
   let res,how,bo=null;
   if(mode==='free'){res=pack(sorter(items,C,'vol'),C,'free',tpl);how='box by box'}
+  else if(mode==='manual'){prog('Repeating your row pattern');res=manualPack(items,C,d.pattern,tpl);how=(d.pattern&&d.pattern.length)?'your own row pattern, repeated '+res.manualRows+' time'+(res.manualRows===1?'':'s')+' from the front wall to the doors; cartons left over go into the space that remains':'no row pattern drawn yet, so every carton is placed box by box'}
   else if(mode==='hybrid'){
     const orders=['vol','eff','effr','h','list'];let best=null,bestMeta=null,trial=0;
     const quality=r=>{
@@ -908,7 +958,7 @@ function showSeq(n){
 $('preset').innerHTML=Object.entries(PRE).map(([k,p])=>'<option value="'+k+'">'+p.n+'</option>').join('')+'<option value="custom">Custom size</option>';
 function fillContainer(){
   $('preset').value=S.preset in PRE?S.preset:'custom';$('unit').value=S.unit;$('wunit').value=S.wunit;
-  $('mode').value=['free','list','hybrid'].includes(S.mode)?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=num(S.Door.W)>0?rnd(num(S.Door.W)/UF[S.unit],S.unit):'';$('dH').value=num(S.Door.H)>0?rnd(num(S.Door.H)/UF[S.unit],S.unit):'';
+  $('mode').value=['free','list','hybrid','manual'].includes(S.mode)?S.mode:'best';$('target').value=S.target==null?95:S.target;$('minSup').value=S.minSup==null?60:S.minSup;$('cL').value=S.C.L;$('cW').value=S.C.W;$('cH').value=S.C.H;$('cKg').value=S.C.kg;$('dW').value=num(S.Door.W)>0?rnd(num(S.Door.W)/UF[S.unit],S.unit):'';$('dH').value=num(S.Door.H)>0?rnd(num(S.Door.H)/UF[S.unit],S.unit):'';
   $('unitNote').textContent='Length × width × height in '+S.unit+', weight per unit in '+S.wunit;
 }
 function cardHTML(it,i){
@@ -958,7 +1008,8 @@ function rowText(i,res,short){
   const it=S.items[i],f=UF[S.unit],u=S.unit;if(!it)return'';
   const fill=res.placed.filter(b=>b.pi===i&&b.ph===1).length,gap=res.placed.filter(b=>b.pi===i&&(b.ph===3||b.ph===4)).length;
   const pl=res.pat[i],parts=[];
-  if(pl&&pl.tube&&S.mode!=='free'){
+  if(pl&&pl.manual){parts.push(short?esc(pl.per+' per row × '+pl.rows+' rows'):'<b>Your pattern:</b> '+pl.per+' per row, repeated in '+pl.rows+' row'+(pl.rows===1?'':'s')+' '+esc(rnd(pl.depth/f,u)+' '+u)+' deep.')}
+  else if(pl&&pl.tube&&S.mode!=='free'){
     const C=ctx.C,v=num(it.l)*num(it.w)*num(it.h)*f**3,eff=pl.count*v/(C.W*C.H*pl.L)*100;
     const used=pl.deps.map(d=>d).filter((d,k)=>pl.blocks.some(b=>b.k[k]>0)).map(d=>rnd(d/f,u));
     const txt=pl.blocks.length+' block'+(pl.blocks.length>1?'s':'')+' across the door face, rows '+used.join(', ')+' '+u+' deep';
@@ -983,7 +1034,7 @@ function rowText(i,res,short){
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
 const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
-  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,layerWalls,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,layerWalls,manualPack,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
     w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
@@ -991,12 +1042,93 @@ function mkWorker(){
 function calc(){
   const {items,capped}=expand(),C=contCm();
   if(!C.L||!C.W||!C.H){$('vText').textContent='Enter container size';return}
-  ctx={items,capped,C};const d={id:++jobId,items,C,mode:S.mode,presets:PRESET_LIST()};
+  ctx={items,capped,C};const d={id:++jobId,items,C,mode:S.mode,presets:PRESET_LIST(),pattern:S.mode==='manual'?patValid(C):null};patRender();
   $('status').textContent='Optimising the load…';document.body.classList.add('busy');
   if(worker===null&&!calc.noW){worker=mkWorker();if(!worker)calc.noW=true}
   if(worker){if(busy){worker.terminate();worker=mkWorker()}busy=true;worker.postMessage(d)}
   else setTimeout(()=>{if(d.id===jobId)render(job(d,()=>{}))},20);
 }
+/* ---------- my row pattern (manual) ---------- */
+let patSel={pi:0,o:0},patHist=[],patGhost=null;
+const itemCm=i=>{const it=S.items[i],f=UF[S.unit];return it?{l:num(it.l)*f,w:num(it.w)*f,h:num(it.h)*f,rot:it.rot,stack:!!it.stack}:null};
+const patOris=(i,C)=>{const it=itemCm(i);return it&&it.l&&it.w&&it.h?orients(it,C).filter(([dx,dz,dy])=>dz<=C.W+E&&dy<=C.H+E&&dx<=C.L+E):[]};
+// keep only pattern cartons that still match their product's size and the container
+function patValid(C){
+  if(!Array.isArray(S.pattern))S.pattern=[];
+  const ok=S.pattern.filter(p=>{const os=patOris(p.pi,C);return os.some(([dx,dz,dy])=>Math.abs(dx-p.dx)<.05&&Math.abs(dz-p.dz)<.05&&Math.abs(dy-p.dy)<.05)&&p.z>=-E&&p.y>=-E&&p.z+p.dz<=C.W+E&&p.y+p.dy<=C.H+E});
+  const stack=new Set(S.items.map((it,i)=>it.stack?i:-1));
+  return ok.map(p=>({pi:p.pi,dx:p.dx,dy:p.dy,dz:p.dz,y:p.y,z:p.z,stack:stack.has(p.pi)}));
+}
+const patOv=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
+// where a carton of size o dropped with its left edge at z comes to rest; why not if it can't go there
+function patDrop(pat,o,z,C){
+  let y=0;for(const p of pat)if(patOv(z,z+o.dz,p.z,p.z+p.dz)>E)y=Math.max(y,p.y+p.dy);
+  const q={...o,z,y};
+  if(z<-E||z+o.dz>C.W+E)return {q,why:'It does not fit across the width there.'};
+  if(y+o.dy>C.H+E)return {q,why:'It would reach above the ceiling.'};
+  if(y>E){let a=0;for(const p of pat){if(Math.abs(p.y+p.dy-y)>E)continue;const oz=patOv(z,z+o.dz,p.z,p.z+p.dz);if(oz<=E)continue;if(!p.stack)return {q,why:'The carton below cannot carry load.'};a+=oz*Math.min(o.dx,p.dx)}
+    if(a<C.sup*o.dx*o.dz-1e-6)return {q,why:'It would rest only '+Math.round(a/(o.dx*o.dz)*100)+'% on the cartons below; at least '+Math.round(C.sup*100)+'% is needed.'}}
+  return {q,why:''};
+}
+function patSnap(pat,o,zc,C){
+  let z=Math.min(Math.max(zc-o.dz/2,0),Math.max(C.W-o.dz,0));
+  const cand=[0,C.W-o.dz];pat.forEach(p=>{cand.push(p.z+p.dz,p.z-o.dz)});
+  let best=null;for(const c of cand){if(c<-E||c+o.dz>C.W+E)continue;const d=Math.abs(c-z);if(d<=Math.max(4,o.dz*.4)&&(!best||d<best.d))best={c,d}}
+  return best?Math.max(0,best.c):z;
+}
+function patCur(C){const os=patOris(patSel.pi,C),o=os[patSel.o]||os[0];return o?{dx:o[0],dz:o[1],dy:o[2],pi:patSel.pi,stack:!!(S.items[patSel.pi]||{}).stack}:null}
+function patSet(next,msg){patHist.push(JSON.stringify(S.pattern||[]));if(patHist.length>60)patHist.shift();S.pattern=next;patMsg(msg||'');save();calc()}
+function patMsg(t,bad){const m=$('patMsg');m.textContent=t;m.className='note'+(bad?' bad':'')}
+function patRender(){
+  const sec=$('patSec');sec.hidden=S.mode!=='manual';if(sec.hidden)return;
+  const C=contCm();if(!C.W||!C.H)return;
+  const f=UF[S.unit],u=S.unit,dim=v=>rnd(v/f,u);
+  if(!S.items[patSel.pi])patSel={pi:0,o:0};
+  const ps=$('patProd'),opts=S.items.map((it,i)=>'<option value="'+i+'"'+(i===patSel.pi?' selected':'')+'>'+esc(it.name||'Product '+(i+1))+'</option>').join('');
+  if(ps.innerHTML!==opts)ps.innerHTML=opts;ps.value=patSel.pi;
+  const os=patOris(patSel.pi,C);if(patSel.o>=os.length)patSel.o=0;
+  const col=(S.items[patSel.pi]||{}).color||'#888';
+  $('patOri').innerHTML=os.length?os.map(([dx,dz,dy],k)=>{const m=26/Math.max(dz,dy);return '<button type="button" data-o="'+k+'" aria-pressed="'+(k===patSel.o)+'"><svg width="28" height="28" aria-hidden="true"><rect x="'+(14-dz*m/2).toFixed(1)+'" y="'+(14-dy*m/2).toFixed(1)+'" width="'+(dz*m).toFixed(1)+'" height="'+(dy*m).toFixed(1)+'" fill="'+esc(col)+'" stroke="#1b2730" stroke-width=".8"/></svg><span>'+dim(dz)+' wide × '+dim(dy)+' high<br><small>'+dim(dx)+' '+u+' deep</small></span></button>'}).join(''):'<p class="note bad">This product has no size yet, or it does not fit the door opening in any allowed orientation.</p>';
+  const pat=patValid(C);
+  let g='<rect x="0" y="0" width="'+C.W+'" height="'+C.H+'" fill="none" stroke="#6f8ea6" stroke-width="1.2"/>';
+  pat.forEach((p,i)=>{const it=S.items[p.pi]||{},X=C.W-p.z-p.dz,Y=C.H-p.y-p.dy;
+    g+='<rect class="c" data-i="'+i+'" x="'+X.toFixed(2)+'" y="'+Y.toFixed(2)+'" width="'+p.dz.toFixed(2)+'" height="'+p.dy.toFixed(2)+'" fill="'+esc(it.color||'#888')+'"><title>'+esc(it.name||'Product')+': '+dim(p.dz)+' wide × '+dim(p.dy)+' high, '+dim(p.dx)+' deep. Click to take out.</title></rect>';
+    const fs=Math.min(p.dy*.32,p.dz/5.2,9);if(fs>=3.2)g+='<text x="'+(X+p.dz/2).toFixed(2)+'" y="'+(Y+p.dy/2+fs*.35).toFixed(2)+'" font-size="'+fs.toFixed(2)+'" text-anchor="middle">'+dim(p.dz)+'×'+dim(p.dy)+'</text>'});
+  if(patGhost){const q=patGhost.q,X=C.W-q.z-q.dz,Y=C.H-q.y-q.dy,ok=!patGhost.why;
+    g+='<rect class="g" x="'+X.toFixed(2)+'" y="'+Math.max(Y,-1).toFixed(2)+'" width="'+q.dz.toFixed(2)+'" height="'+q.dy.toFixed(2)+'" fill="'+(ok?esc(col):'#c8102e')+'" fill-opacity=".45" stroke="'+(ok?'#10202c':'#c8102e')+'"/>'}
+  const sv=$('patSvg');sv.setAttribute('viewBox','-2 -4 '+(C.W+4)+' '+(C.H+6));sv.innerHTML=g;
+  $('patUndo').disabled=!patHist.length;$('patClear').disabled=!pat.length;$('patFill').disabled=!os.length;
+  // summary
+  if(!pat.length){$('patInfo').innerHTML='<p><b>No cartons in your row yet.</b></p><p class="note">Click the door face to drop in the first carton, or press <b>Fill the rest with this carton</b> to fill the whole face with the selected product and orientation. Until you draw a row, cartons are placed box by box.</p>';return}
+  const depth=pat.reduce((m,p)=>Math.max(m,p.dx),0),rows=Math.floor((C.L+E)/depth),face=pat.reduce((a,p)=>a+p.dz*p.dy,0)/(C.W*C.H)*100,space=pat.reduce((a,p)=>a+p.dx*p.dy*p.dz,0)/(depth*C.W*C.H)*100;
+  const by={};pat.forEach(p=>{by[p.pi]=(by[p.pi]||0)+1});
+  let h='<p><b>'+pat.length+' carton'+(pat.length>1?'s':'')+' per row</b>, '+dim(depth)+' '+u+' deep. Up to <b>'+rows+' rows</b> fit, '+fmtLen(rows*depth)+' of floor.</p>';
+  h+='<p>Covers <b>'+face.toFixed(1)+'%</b> of the door face and fills <b>'+space.toFixed(1)+'%</b> of the space each row takes.'+(space<face-.5?' Some cartons are shallower than the row, so they leave a gap behind them.':'')+'</p>';
+  h+='<ul>'+Object.entries(by).map(([pi,n])=>{const it=S.items[pi]||{};return '<li><span class="sw" style="background:'+esc(it.color||'#888')+'"></span>'+esc(it.name||'Product')+': '+n+' per row, up to '+(n*rows).toLocaleString()+' in the container</li>'}).join('')+'</ul>';
+  const lost=(S.pattern||[]).length-pat.length;if(lost>0)h+='<p class="bad">'+lost+' carton'+(lost>1?'s were':' was')+' left out because the product size or the container changed.</p>';
+  $('patInfo').innerHTML=h;
+}
+function patPoint(e){const sv=$('patSvg'),pt=sv.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const m=sv.getScreenCTM();if(!m)return null;const r=pt.matrixTransform(m.inverse()),C=contCm();return {z:C.W-r.x,y:C.H-r.y,C}}
+$('patSvg').addEventListener('pointermove',e=>{if(e.target.closest('rect.c')){if(patGhost){patGhost=null;patRender()}return}const P=patPoint(e);if(!P)return;const o=patCur(P.C);if(!o)return;const pat=patValid(P.C);patGhost=patDrop(pat,o,patSnap(pat,o,P.z,P.C),P.C);patRender()});
+$('patSvg').addEventListener('pointerleave',()=>{patGhost=null;patRender()});
+$('patSvg').addEventListener('click',e=>{const P=patPoint(e);if(!P)return;const C=P.C,pat=patValid(C);
+  const hit=e.target.closest('rect.c');
+  if(hit){const p=pat[+hit.dataset.i];if(!p)return;
+    if(pat.some(o=>o!==p&&Math.abs(o.y-(p.y+p.dy))<=E&&patOv(o.z,o.z+o.dz,p.z,p.z+p.dz)>E)){patMsg('Take out the cartons resting on it first.',true);return}
+    patGhost=null;patSet(pat.filter(o=>o!==p),'Carton taken out.');return}
+  const o=patCur(C);if(!o)return;const d=patDrop(pat,o,patSnap(pat,o,P.z,C),C);
+  if(d.why){patMsg(d.why,true);return}
+  patGhost=null;patSet(pat.concat([{pi:o.pi,dx:o.dx,dy:o.dy,dz:o.dz,y:d.q.y,z:d.q.z,stack:o.stack}]))});
+$('patProd').onchange=e=>{patSel={pi:+e.target.value,o:0};patRender()};
+$('patOri').onclick=e=>{const b=e.target.closest('button[data-o]');if(!b)return;patSel.o=+b.dataset.o;patRender()};
+$('patFill').onclick=()=>{const C=contCm(),o=patCur(C);if(!o)return;const pat=patValid(C);let n=0;
+  for(let guard=0;guard<2000;guard++){const zs=new Set([0]);pat.forEach(p=>{zs.add(p.z+p.dz);if(p.z-o.dz>-E)zs.add(Math.max(0,p.z-o.dz))});
+    let best=null;for(const z of zs){const d=patDrop(pat,o,z,C);if(d.why)continue;if(!best||d.q.y<best.y-E||(Math.abs(d.q.y-best.y)<=E&&z<best.z))best=d.q}
+    if(!best)break;pat.push({pi:o.pi,dx:o.dx,dy:o.dy,dz:o.dz,y:best.y,z:best.z,stack:o.stack});n++}
+  if(!n){patMsg('No more of this carton fits in the row.',true);return}
+  patSet(pat,n+' carton'+(n>1?'s':'')+' added.')};
+$('patUndo').onclick=()=>{if(!patHist.length)return;S.pattern=JSON.parse(patHist.pop());patMsg('');save();calc()};
+$('patClear').onclick=()=>{if(!(S.pattern||[]).length)return;patSet([],'Row cleared. Undo brings it back.')};
 /* ---------- row by row ---------- */
 let ROWS=[],rowC=null,rowOn=false,rowList=[],seqRow=false;
 function makeRows(list){
@@ -1102,7 +1234,7 @@ function render(r){
   if(capped)fx.push('<p class="bad">Only the first 4,000 units are planned.</p>');
   const sg=r.sugg;
   if(sg)fx.push('<p class="note">'+(sg.fail?'<span class="bad">Some cargo does not fit any standard container.</span>':sg.n?'<b>No single container fits</b>: about '+sg.n+' × '+PRE[sg.k].n+' needed.':sg.k===S.preset?'<b>Right size</b>: this is the smallest standard dry container that holds everything.':'<b>Smallest dry container that fits all</b>: '+PRE[sg.k].n+'.')+'</p>');
-  fx.push('<p class="note"><b>Method</b>: '+esc(r.how)+'. '+(S.mode==='free'?'Each unit goes into the deepest, lowest free spot, front wall to doors.':'Each product is loaded in rows from the front wall to the doors. Each row\'s face is filled like a pallet pattern, mixing carton orientations and splitting the width into lanes. Where it fits more, the face is split into blocks that each run the length with their own mix of row depths, so no gap is left at the doors. Before opening its own rows, a product first fills leftover room in the previous product\'s last row. A final pass drops any leftover cartons, smallest first, into whatever gaps remain.')+' Items that cannot carry load go first, and every stacked unit rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>');
+  fx.push('<p class="note"><b>Method</b>: '+esc(r.how)+'. '+(S.mode==='manual'?'Your row is copied exactly into every row while stock lasts. A carton is skipped in a row if the cartons it should rest on ran out.':S.mode==='free'?'Each unit goes into the deepest, lowest free spot, front wall to doors.':'Each product is loaded in rows from the front wall to the doors. Each row\'s face is filled like a pallet pattern, mixing carton orientations and splitting the width into lanes. Where it fits more, the face is split into blocks that each run the length with their own mix of row depths, so no gap is left at the doors. Before opening its own rows, a product first fills leftover room in the previous product\'s last row. A final pass drops any leftover cartons, smallest first, into whatever gaps remain.')+' Items that cannot carry load go first, and every stacked unit rests at least '+Math.round(C.sup*100)+'% on the cargo below.</p>');
   $('facts').innerHTML=fx.join('');
   last={items,res,C,over,total,vol,cvol,cnt,tot,extra,room,cog,off,unbalanced};
 }
