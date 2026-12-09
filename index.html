@@ -404,7 +404,7 @@ function tubePlan(it,C,Lr,q){
 }
 
 
-function pack(items,C,mode,probe){
+function pack(items,C,mode,probe,pre){
   const SUP=C.sup==null?.7:C.sup,hasStackLimits=items.some(x=>isFinite(x.maxStackKg));
   let pts=[{x:0,y:0,z:0}],dirty=false,front=0,stamp=0;const P=[],left=[],pat={},G=[],BS=25;let kg=0,overW=0;
   const ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
@@ -474,6 +474,7 @@ function pack(items,C,mode,probe){
       const k=Math.round(p.x*10)*1e8+Math.round(p.y*10)*1e4+Math.round(p.z*10);if(seen.has(k))return false;seen.add(k);return true});
     dirty=true;
   }
+  if(pre)for(const b of pre)add(b,b);
   const groups=[];items.forEach(it=>{const g=groups[groups.length-1];if(g&&g.key===it.key)g.list.push(it);else groups.push({key:it.key,pi:it.pi,list:[it]})});
   for(const g of groups){
     const q=g.list.slice();
@@ -640,6 +641,95 @@ function repackHybridLayers(res,C,prog){
   }
   return moved;
 }
+/* Layer (wall) building: the container is filled in layers from the front wall to the doors.
+   Each layer has one depth; its face (width x height) is split into vertical strips across the width,
+   and every strip is stacked to the ceiling with levels of cartons from any product (a level is a row of
+   identical cartons side by side, so a strip as wide as the container is a horizontal layer).
+   Shallow cartons are doubled up in depth so each layer is solid, which closes the gaps between
+   product blocks, under the ceiling and at the door face. */
+function layerWalls(items,C,opt){
+  const bias=opt&&opt.bias||0,tol=opt&&opt.tol||0,minRatio=opt&&opt.min||0,SUP=C.sup==null?.7:C.sup;
+  const R=2,up=v=>Math.ceil(v*R-1e-6),Wm=Math.floor(C.W*R+1e-6),Hm=Math.floor(C.H*R+1e-6),Lm=Math.floor(C.L*R+1e-6);
+  const types=[],byKey={},left=[];
+  items.forEach(it=>{if(!it.stack||isFinite(it.maxStackKg)){left.push(it);return}let t=byKey[it.key];
+    if(!t){t=byKey[it.key]={list:[],it,os:orients(it,C).map(([dx,dz,dy])=>({dx:up(dx),dz:up(dz),dy:up(dy),rx:dx,rz:dz,ry:dy})).filter(o=>o.dz<=Wm&&o.dy<=Hm&&o.dx<=Lm)};types.push(t)}
+    t.list.push(it)});
+  const wt=t=>bias?1+bias*t.it.l*t.it.w*t.it.h/1e6:1;
+  // One strip of width w: a stack of levels, each level a row of n identical cartons side by side,
+  // k cartons deep. Bounded knapsack on height picks the levels that fill the strip to the ceiling.
+  function strip(w,d,cnt){
+    const opts=[];
+    types.forEach((t,ti)=>{if(!cnt[ti])return;for(const o of t.os){if(o.dx>d||o.dz>w)continue;const k=Math.floor(d/o.dx),n=Math.floor(w/o.dz);if(n*o.dz*2<w)continue;const per=k*n,m=Math.floor(cnt[ti]/per);if(m<1)continue;
+      opts.push({ti,o,k,n,h:o.dy,v:per*o.rx*o.rz*o.ry*wt(t),vol:per*o.rx*o.rz*o.ry,m,dep:k*o.dx,wid:n*o.dz})}});
+    if(!opts.length)return null;
+    const pieces=[];opts.forEach((p,i)=>{let m=p.m,s=1;while(m>0){const c=Math.min(s,m);if(p.h*c<=Hm)pieces.push({i,c});m-=c;s*=2}});
+    const val=new Float64Array(Hm+1),ch=pieces.map(()=>new Uint8Array(Hm+1));
+    pieces.forEach((pc,j)=>{const p=opts[pc.i],hh=p.h*pc.c,vv=p.v*pc.c;for(let h=Hm;h>=hh;h--){const v=val[h-hh]+vv;if(v>val[h]+1e-9){val[h]=v;ch[j][h]=1}}});
+    let h=0;for(let y=1;y<=Hm;y++)if(val[y]>val[h]+1e-9)h=y;if(!val[h])return null;
+    const use=opts.map(()=>0);for(let j=pieces.length-1;j>=0;j--)if(ch[j][h]){use[pieces[j].i]+=pieces[j].c;h-=opts[pieces[j].i].h*pieces[j].c}
+    const levels=[];opts.forEach((p,i)=>{for(let c=0;c<use[i];c++)levels.push(p)});
+    // deepest and widest levels at the bottom so every level rests on the one below
+    levels.sort((a,b)=>b.dep-a.dep||b.wid-a.wid);
+    return {levels,value:levels.reduce((a,b)=>a+b.v,0),vol:levels.reduce((a,b)=>a+b.vol,0)};
+  }
+  function wall(d,cnt0){
+    const cnt=cnt0.slice(),wset=new Set();
+    types.forEach((t,ti)=>{if(cnt[ti])for(const o of t.os)if(o.dx<=d)for(let n=1;n*o.dz<=Wm;n++)wset.add(n*o.dz)});
+    const ws=[...wset];if(!ws.length)return null;
+    const sv={};ws.forEach(w=>{const s=strip(w,d,cnt);sv[w]=s?s.value:0});
+    const val=new Float64Array(Wm+1),ch=new Int32Array(Wm+1);
+    for(let z=1;z<=Wm;z++){val[z]=val[z-1];ch[z]=-1;for(const w of ws)if(w<=z&&sv[w]>0&&val[z-w]+sv[w]>val[z]+1e-9){val[z]=val[z-w]+sv[w];ch[z]=w}}
+    const plan=[];let z=Wm;while(z>0){if(ch[z]<0){z--;continue}plan.push(ch[z]);z-=ch[z]}
+    plan.sort((a,b)=>sv[b]/b-sv[a]/a);
+    const strips=[];let used=0;
+    const take=w=>{const s=strip(w,d,cnt);if(!s)return false;s.levels.forEach(l=>cnt[l.ti]-=l.k*l.n);strips.push({w,s});used+=w;return true};
+    plan.forEach(w=>{if(used+w<=Wm)take(w)});
+    for(let g=0;g<8&&used<Wm;g++){let bw=0,bv=0;for(const w of ws){if(used+w>Wm||!sv[w])continue;const s=strip(w,d,cnt);if(s&&s.value>bv){bv=s.value;bw=w}}if(!bw||!take(bw))break}
+    if(!strips.length)return null;
+    const vol=strips.reduce((a,s)=>a+s.s.vol,0),depth=Math.max(...strips.flatMap(s=>s.s.levels.map(l=>l.dep))),n=strips.reduce((a,s)=>a+s.s.levels.reduce((c,l)=>c+l.k*l.n,0),0);
+    return {d:depth,strips,vol,n,ratio:vol/(depth*Wm*Hm/(R*R*R))};
+  }
+  const placed=[],ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);let x=0,kg=0,full=false;
+  while(x<Lm&&!full){
+    const cnt=types.map(t=>t.list.length);if(!cnt.some(Boolean))break;
+    const depths=[...new Set(types.flatMap((t,ti)=>cnt[ti]?t.os.map(o=>o.dx):[]))].filter(d=>x+d<=Lm);
+    const cands=depths.map(d=>wall(d,cnt)).filter(Boolean);
+    if(!cands.length)break;
+    const top=Math.max(...cands.map(w=>w.ratio));
+    if(minRatio&&top<minRatio)break;
+    // among layers that fill almost as well as the best one, use up the largest cartons first
+    let best=null;
+    for(const w of cands){if(w.ratio<top-tol-1e-9)continue;
+      if(!best)best=w;else if(tol){const a=w.vol/w.n,b=best.vol/best.n;if(a>b+1e-9||(Math.abs(a-b)<=1e-9&&w.ratio>best.ratio))best=w}
+      else if(w.ratio>best.ratio+1e-9||(Math.abs(w.ratio-best.ratio)<=1e-9&&w.vol>best.vol))best=w}
+    best.strips.sort((a,b)=>b.w-a.w);
+    let z=0;
+    for(const s of best.strips){let y=0,below=[];
+      for(const l of s.s.levels){const t=types[l.ti],row=[];
+        for(let i=0;i<l.n&&!full;i++)for(let k=0;k<l.k;k++){const it=t.list[t.list.length-1];if(!it)break;
+          const b={pi:it.pi,x:(x+k*l.o.dx)/R,y:y/R,z:(z+i*l.o.dz)/R,dx:l.o.rx,dy:l.o.ry,dz:l.o.rz,kg:it.kg,maxStackKg:it.maxStackKg,stack:it.stack,ph:2};
+          if(y>0){let a=0;for(const o of below){const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E)a+=ox*oz}if(a<SUP*b.dx*b.dz-1e-6)continue}
+          if(kg+it.kg>C.maxKg+1e-6){full=true;break}
+          t.list.pop();kg+=it.kg;placed.push(b);row.push(b)}
+        if(!row.length||full)break;
+        y+=l.o.dy;below=row}
+      z+=s.w;if(full)break}
+    x+=best.d;
+  }
+  // pull every carton toward the front wall into the gaps left behind shallower cartons
+  placed.sort((a,b)=>a.x-b.x||a.y-b.y||a.z-b.z);
+  const x0=placed.map(b=>b.x);
+  for(let i=0;i<placed.length;i++){const b=placed[i];
+    let nx=0;for(let j=0;j<i;j++){const o=placed[j];if(o.x+o.dx<=b.x+E&&o.x+o.dx>nx&&ov(b.y,b.y+b.dy,o.y,o.y+o.dy)>E&&ov(b.z,b.z+b.dz,o.z,o.z+o.dz)>E)nx=o.x+o.dx}
+    if(nx>=b.x-E)continue;
+    if(b.y>E){let a=0;for(let j=0;j<i;j++){const o=placed[j];if(Math.abs(o.y+o.dy-b.y)>E)continue;const ox=ov(nx,nx+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E)a+=ox*oz}if(a<SUP*b.dx*b.dz-1e-6)continue}
+    b.x=nx;
+  }
+  const held=b=>{if(b.y<=E)return true;let a=0;for(const o of placed){if(o===b||Math.abs(o.y+o.dy-b.y)>E)continue;const ox=ov(b.x,b.x+b.dx,o.x,o.x+o.dx),oz=ov(b.z,b.z+b.dz,o.z,o.z+o.dz);if(ox>E&&oz>E)a+=ox*oz}return a>=SUP*b.dx*b.dz-1e-6};
+  if(!placed.every(held))placed.forEach((b,i)=>{b.x=x0[i]});
+  types.forEach(t=>left.push(...t.list));
+  return {placed,left};
+}
 function job(d,prog){
   const {items,C,mode,presets}=d,tpl=[],seenK=new Set();
   items.forEach(it=>{if(!seenK.has(it.pi)){seenK.add(it.pi);tpl.push(it)}});
@@ -668,7 +758,7 @@ function job(d,prog){
       (Math.abs(a.volume-b.volume)<=1e-6&&(a.front<b.front-1e-6||
       (Math.abs(a.front-b.front)<=1e-6&&(a.contact>b.contact+1e-6||
       (Math.abs(a.contact-b.contact)<=1e-6&&a.alignment<b.alignment)))));
-    const totalTrials=7;
+    const totalTrials=11;
     for(const o of orders){
       const sorted=sorter(items,C,o);
       trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': '+ORD[o]);
@@ -682,11 +772,16 @@ function job(d,prog){
     trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': mixed-size free placement');
     const free=pack(volSorted,C,'free',tpl),freeQ=quality(free);
     if(better(freeQ,bestMeta)){best=free;bestMeta=freeQ}
+    for(const [bias,tol,min] of [[1,0,0],[0,0,.85],[0,.02,.85],[1,0,.85]]){
+      trial++;prog('Hybrid pattern '+trial+' of '+totalTrials+': full layers with mixed cartons');
+      const lw=layerWalls(volSorted,C,{bias,tol,min}),lr=pack(sorter(lw.left,C,'vol'),C,'free',tpl,lw.placed),lq=quality(lr);lr.layered=1;
+      if(better(lq,bestMeta)){best=lr;bestMeta=lq}
+    }
     res=best||pack(sorter(items,C,'vol'),C,'free',tpl);
     const compacted=compactHybrid(res,C,prog);
     const layerMoved=repackHybridLayers(res,C,prog);
     res.compacted=compacted;res.layerRepacked=layerMoved;
-    how='hybrid optimized: aligned rows, mixed-size gap filling and local compaction';
+    how=res.layered?'hybrid optimized: full layers from the front wall to the doors, each layer filled to the ceiling with mixed cartons, then gap filling and local compaction':'hybrid optimized: aligned rows, mixed-size gap filling and local compaction';
   }
   else{const os=mode==='list'?['list']:Object.keys(ORD),tries=[];os.forEach(o=>['auto','tube'].forEach(pf=>tries.push([o,pf])));
     let bv=-1;
@@ -888,7 +983,7 @@ function rowText(i,res,short){
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
 const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
-  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,layerWalls,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
     w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
