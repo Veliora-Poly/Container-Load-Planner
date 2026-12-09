@@ -207,7 +207,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
         <label style="flex:2 1 180px">Type<select id="preset"></select></label>
         <label style="flex:1 1 80px">Size unit<select id="unit"><option>cm</option><option>mm</option><option>in</option></select></label>
         <label style="flex:1 1 80px">Weight unit<select id="wunit"><option>kg</option><option>lb</option></select></label>
-        <label style="flex:1 1 100%">Packing style<select id="mode"><option value="best">Maximum fill: rows, best of 5 loading orders</option><option value="list">Rows in the order the products are listed</option><option value="free">Box by box, best fit anywhere</option></select></label>
+        <label style="flex:1 1 100%">Packing style<select id="mode"><option value="best">Maximum fill: rows, best of 5 loading orders</option><option value="list">Rows in the order the products are listed</option><option value="free">Box by box, best fit anywhere</option><option value="hybrid">Hybrid optimized: aligned rows + mixed-size gap filling</option></select></label>
       </div>
       <div class="cgrid" style="margin-top:8px">
         <label>Inside length<input id="cL" type="number" step="any" min="0"></label>
@@ -537,6 +537,31 @@ function job(d,prog){
   const volOf=r=>r.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0);
   let res,how,bo=null;
   if(mode==='free'){res=pack(sorter(items,C,'vol'),C,'free',tpl);how='box by box'}
+  else if(mode==='hybrid'){
+    const orders=['vol','eff','effr','h','list'];let best=null,bestMeta=null,trial=0;
+    const quality=r=>{
+      const volume=volOf(r),front=r.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
+      const axes=['x','y','z'].map(a=>new Set(r.placed.map(b=>Math.round(b[a]*10))).size);
+      const alignment=axes[0]+axes[1]+axes[2];
+      return {volume,front,alignment};
+    };
+    const better=(a,b)=>!b||a.volume>b.volume+1e-6||
+      (Math.abs(a.volume-b.volume)<=1e-6&&(a.front<b.front-1e-6||
+      (Math.abs(a.front-b.front)<=1e-6&&a.alignment<b.alignment)));
+    for(const o of orders){
+      const sorted=sorter(items,C,o);
+      for(const pf of ['auto','tube']){
+        trial++;prog('Hybrid pattern '+trial+' of 15: '+ORD[o]);
+        const r=pack(sorted,{...C,pref:pf},'rows',tpl),q=quality(r);
+        if(better(q,bestMeta)){best=r;bestMeta=q}
+      }
+      trial++;prog('Hybrid pattern '+trial+' of 15: mixed-size gap filling');
+      const r=pack(sorted,C,'free',tpl),q=quality(r);
+      if(better(q,bestMeta)){best=r;bestMeta=q}
+    }
+    res=best||pack(sorter(items,C,'vol'),C,'free',tpl);
+    how='hybrid optimized: aligned rows and mixed-size gap filling';
+  }
   else{const os=mode==='list'?['list']:Object.keys(ORD),tries=[];os.forEach(o=>['auto','tube'].forEach(pf=>tries.push([o,pf])));
     let bv=-1;
     for(let i=0;i<tries.length;i++){const [o,pf]=tries[i];prog('Trying loading plan '+(i+1)+' of '+tries.length);const r=pack(sorter(items,C,o),{...C,pref:pf},'rows');const v=volOf(r);if(v>bv+1e-6){bv=v;bo=tries[i]}if(!r.left.length)break}
