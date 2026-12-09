@@ -540,14 +540,25 @@ function job(d,prog){
   else if(mode==='hybrid'){
     const orders=['vol','eff','effr','h','list'];let best=null,bestMeta=null,trial=0;
     const quality=r=>{
-      const volume=volOf(r),front=r.placed.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
-      const axes=['x','y','z'].map(a=>new Set(r.placed.map(b=>Math.round(b[a]*10))).size);
+      const boxes=r.placed,volume=volOf(r),front=boxes.reduce((m,b)=>Math.max(m,b.x+b.dx),0);
+      const axes=['x','y','z'].map(a=>new Set(boxes.map(b=>Math.round(b[a]*10))).size);
       const alignment=axes[0]+axes[1]+axes[2];
-      return {volume,front,alignment};
+      let contact=0;
+      for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
+        const a=boxes[i],b=boxes[j];
+        const oy=Math.max(0,Math.min(a.y+a.dy,b.y+b.dy)-Math.max(a.y,b.y));
+        const oz=Math.max(0,Math.min(a.z+a.dz,b.z+b.dz)-Math.max(a.z,b.z));
+        const ox=Math.max(0,Math.min(a.x+a.dx,b.x+b.dx)-Math.max(a.x,b.x));
+        if(Math.abs(a.x+a.dx-b.x)<=E||Math.abs(b.x+b.dx-a.x)<=E)contact+=oy*oz;
+        if(Math.abs(a.y+a.dy-b.y)<=E||Math.abs(b.y+b.dy-a.y)<=E)contact+=ox*oz;
+        if(Math.abs(a.z+a.dz-b.z)<=E||Math.abs(b.z+b.dz-a.z)<=E)contact+=ox*oy;
+      }
+      return {volume,front,contact,alignment};
     };
     const better=(a,b)=>!b||a.volume>b.volume+1e-6||
       (Math.abs(a.volume-b.volume)<=1e-6&&(a.front<b.front-1e-6||
-      (Math.abs(a.front-b.front)<=1e-6&&a.alignment<b.alignment)));
+      (Math.abs(a.front-b.front)<=1e-6&&(a.contact>b.contact+1e-6||
+      (Math.abs(a.contact-b.contact)<=1e-6&&a.alignment<b.alignment)))));
     for(const o of orders){
       const sorted=sorter(items,C,o);
       for(const pf of ['auto','tube']){
