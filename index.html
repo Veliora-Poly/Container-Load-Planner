@@ -1265,7 +1265,7 @@ $('rowNext').onclick=()=>{stopPlay();showRow(+$('rowSl').value+1,true)};
 $('byRow').onclick=()=>{stopPlay();setSeqRow(!seqRow)};
 
 function render(r){
-  const {items,capped,C}=ctx,{res,ovr,extra}=r,tooBig=new Set(r.tooBig);
+  const {items,capped,C}=ctx,{res,ovr,extra}=r,validation=r.validation,tooBig=new Set(r.tooBig);
   document.body.classList.remove('busy');$('status').textContent='';
   const total=items.length,loaded=res.placed.length,over=total-loaded;
   const vol=res.placed.reduce((a,b)=>a+b.dx*b.dy*b.dz,0),cvol=C.L*C.W*C.H;
