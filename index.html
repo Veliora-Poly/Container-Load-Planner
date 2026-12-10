@@ -1130,7 +1130,27 @@ function patCommit(msg){patMsg(msg||'');save();calc()}
 function patSet(cells,msg){patPush();patSecs()[patAct].cells=cells;patCommit(msg)}
 function patMsg(t,bad){const m=$('patMsg');m.textContent=t;m.className='note'+(bad?' bad':'')}
 // where each section starts and ends if stock never runs out
-function patLayout(secs,C){let x=0;return secs.map(s=>{const d=s.cells.reduce((m,p)=>Math.max(m,p.dx),0);if(!d)return {d:0,n:0,x0:x,x1:x};const fit=Math.floor((C.L-x+E)/d),n=s.rows>0?Math.min(s.rows,fit):fit,x0=x;x+=n*d;return {d,n,x0,x1:x,short:s.rows>0&&fit<s.rows}})}
+// cartons of one row that the planner can load from the stock left: same order and support rule as manualPack
+function patRowTake(cells,stock,C){
+  const cnt=stock.slice(),take=[];
+  for(const p of cells){if(!(cnt[p.pi]>0))continue;
+    if(p.y>E){let a=0,bad=false;for(const o of take){if(Math.abs(o.y+o.dy-p.y)>E)continue;const oz=patOv(p.z,p.z+p.dz,o.z,o.z+o.dz);if(oz<=E)continue;if(!o.stack)bad=true;a+=oz*Math.min(p.dx,o.dx)}
+      if(bad||a<C.sup*p.dx*p.dz-1e-6)continue}
+    take.push(p);cnt[p.pi]--}
+  return take;
+}
+// where each section starts and ends, following the stock of each product through the sections in order
+function patLayout(secs,C){
+  const stock=S.items.map(it=>Math.floor(num(it.q)));let x=0;
+  return secs.map(s=>{const d=s.cells.reduce((m,p)=>Math.max(m,p.dx),0);if(!d)return {d:0,n:0,full:0,x0:x,x1:x,used:{},stockAfter:stock.slice()};
+    const cells=s.cells.slice().sort((a,b)=>a.y-b.y||a.z-b.z),fit=Math.floor((C.L-x+E)/d),lim=s.rows>0?Math.min(s.rows,fit):fit,x0=x,used={};let n=0,full=0,last=null,lastAt=-1;
+    while(n<lim){const take=patRowTake(cells,stock,C);if(!take.length)break;
+      take.forEach(p=>{stock[p.pi]--;used[p.pi]=(used[p.pi]||0)+1});
+      if(take.length===cells.length)full++;else if(!last){last=take;lastAt=n}
+      n++;x+=d}
+    const out=[...new Set(s.cells.map(p=>p.pi))].filter(pi=>!(stock[pi]>0));
+    return {d,n,full,x0,x1:x,short:s.rows>0&&fit<s.rows,last,lastAtEnd:!!last&&lastAt===n-1&&n===full+1,stockEnd:n<lim,out,used,stockAfter:stock.slice()}});
+}
 function patRender(){
   const sec=$('patSec');sec.hidden=S.mode!=='manual';if(sec.hidden)return;
   const C=contCm();if(!C.W||!C.H||!C.L)return;
@@ -1159,12 +1179,17 @@ function patRender(){
   let h='';
   if(!pat.length)h+='<p><b>Section '+(patAct+1)+' has no cartons yet.</b></p><p class="note">Click the door face to drop in the first carton, or press <b>Fill the rest with this carton</b> to fill the whole face with the selected product and orientation.</p>';
   else{const L=lay[patAct],depth=L.d,face=pat.reduce((a,p)=>a+p.dz*p.dy,0)/(C.W*C.H)*100,space=pat.reduce((a,p)=>a+p.dx*p.dy*p.dz,0)/(depth*C.W*C.H)*100,by={};pat.forEach(p=>{by[p.pi]=(by[p.pi]||0)+1});
+    const nm=pi=>esc((S.items[pi]||{}).name||'Product');
     h+='<p><b>Section '+(patAct+1)+': '+pat.length+' carton'+(pat.length>1?'s':'')+' per row</b>, '+dim(depth)+' '+u+' deep, '+L.n+' row'+(L.n===1?'':'s')+' ('+fmtLen(L.n*depth)+' of floor).'+(L.short?' <span class="bad">Only '+L.n+' of the '+secs[patAct].rows+' rows you asked for fit.</span>':'')+'</p>';
+    if(L.last){const lp=[...new Set(pat.map(p=>p.pi))].filter(pi=>L.out.includes(pi));
+      h+='<p class="bad">'+(L.full?L.full+' full row'+(L.full===1?'':'s')+', then ':'')+'the '+(L.full?'last row':'row')+' has only <b>'+L.last.length+' of '+pat.length+'</b> cartons, because '+(lp.length?lp.map(nm).join(' and ')+' run'+(lp.length===1?'s':'')+' out':'stock runs out')+'.</p>';
+      if(L.lastAtEnd)h+='<p><button type="button" id="patLast" class="pri">Design this last row</button></p><p class="note">'+(L.full?'Moves that part-filled row into its own one-row section after this one, with the '+L.last.length+' remaining cartons already in place, so you can fill the gaps with another product.':'Keeps just the '+L.last.length+' cartons that can be loaded, as one row, so you can fill the gaps with another product.')+'</p>'}
+    else if(L.stockEnd&&L.n)h+='<p class="note">Stock runs out after '+L.n+' full row'+(L.n===1?'':'s')+'; the next section starts right after.</p>';
     h+='<p>Covers <b>'+face.toFixed(1)+'%</b> of the door face and fills <b>'+space.toFixed(1)+'%</b> of the space each row takes.'+(space<face-.5?' Some cartons are shallower than the row, so they leave a gap behind them.':'')+'</p>';
-    h+='<ul>'+Object.entries(by).map(([pi,n])=>{const it=S.items[pi]||{};return '<li><span class="sw" style="background:'+esc(it.color||'#888')+'"></span>'+esc(it.name||'Product')+': '+n+' per row, '+(n*L.n).toLocaleString()+' in this section</li>'}).join('')+'</ul>'}
-  if(secs.length>1){h+='<p><b>All sections</b>, front wall to doors:</p><ul>'+secs.map((s,i)=>{const L=lay[i];return '<li>Section '+(i+1)+': '+(s.cells.length?L.n+' row'+(L.n===1?'':'s')+' × '+s.cells.length+', '+fmtLen(L.x0)+' to '+fmtLen(L.x1):'empty, skipped')+'</li>'}).join('')+'</ul>';
-    const tot=lay[lay.length-1].x1;h+='<p class="note">'+fmtLen(tot)+' of '+fmtLen(C.L)+' planned. Each section only gets its rows while stock lasts, so it can end sooner.</p>';
-    const greedy=secs.findIndex((s,i)=>s.cells.length&&!s.rows&&secs.slice(i+1).some(t=>t.cells.length));
+    h+='<ul>'+Object.entries(by).map(([pi,n])=>{const it=S.items[pi]||{};return '<li><span class="sw" style="background:'+esc(it.color||'#888')+'"></span>'+esc(it.name||'Product')+': '+n+' per row, '+(L.used[pi]||0).toLocaleString()+' in this section</li>'}).join('')+'</ul>'}
+  if(secs.length>1){h+='<p><b>All sections</b>, front wall to doors:</p><ul>'+secs.map((s,i)=>{const L=lay[i];return '<li>Section '+(i+1)+': '+(s.cells.length?(L.n?L.n+' row'+(L.n===1?'':'s')+' × '+s.cells.length+(L.last?' (one row part-filled)':'')+', '+fmtLen(L.x0)+' to '+fmtLen(L.x1):'no rows, its stock is used up before it'):'empty, skipped')+'</li>'}).join('')+'</ul>';
+    const tot=lay[lay.length-1].x1;h+='<p class="note">'+fmtLen(tot)+' of '+fmtLen(C.L)+' planned. Rows are worked out from your product quantities, in section order.</p>';
+    const greedy=secs.findIndex((s,i)=>s.cells.length&&!s.rows&&!lay[i].stockEnd&&secs.slice(i+1).some(t=>t.cells.length));
     if(greedy>=0)h+='<p class="bad">Section '+(greedy+1)+' fills the rest of the container, so the sections after it get no rows unless its stock runs out. Set how many rows it should have.</p>'}
   const lost=patSecs().reduce((a,s)=>a+(s.cells||[]).length,0)-secs.reduce((a,s)=>a+s.cells.length,0);
   if(lost>0)h+='<p class="bad">'+lost+' carton'+(lost>1?'s were':' was')+' left out because the product size or the container changed.</p>';
@@ -1192,6 +1217,13 @@ $('patFill').onclick=()=>{const C=contCm(),o=patCur(C);if(!o)return;const pat=pa
     if(!best)break;pat.push({pi:o.pi,dx:o.dx,dy:o.dy,dz:o.dz,y:best.y,z:best.z,stack:o.stack});n++}
   if(!n){patMsg('No more of this carton fits in the row.',true);return}
   patSet(pat,n+' carton'+(n>1?'s':'')+' added.')};
+$('patInfo').addEventListener('click',e=>{if(!e.target.closest('#patLast'))return;
+  const C=contCm(),secs=patValid(C),lay=patLayout(secs,C),L=lay[patAct];if(!L||!L.lastAtEnd)return;
+  const strip=p=>({pi:p.pi,dx:p.dx,dy:p.dy,dz:p.dz,y:p.y,z:p.z}),cells=L.last.map(strip),ran=L.out.map(pi=>(S.items[pi]||{}).name||'Product').join(' and ');
+  patPush();const raw=patSecs();raw[patAct].cells=secs[patAct].cells.map(strip);
+  if(L.full){raw[patAct].rows=L.full;raw.splice(patAct+1,0,{rows:1,cells});patAct++}else{raw[patAct]={rows:1,cells}}
+  const nxt=L.stockAfter.findIndex((q,pi)=>q>0&&!L.out.includes(pi)&&patOris(pi,C).length);if(nxt>=0)patSel={pi:nxt,o:0};
+  patCommit('Section '+(patAct+1)+' is now the last row of '+ran+', with its '+cells.length+' remaining carton'+(cells.length===1?'':'s')+' in place. '+(nxt>=0?'Pick how '+((S.items[nxt]||{}).name||'the next product')+' stands and click the gaps, or press Fill the rest with this carton.':'Add another product to fill the gaps.'))});
 $('patAuto').onchange=e=>{S.patAuto=e.target.checked;patCommit(S.patAuto?'The planner now fills the space your rows leave.':'Only your rows are loaded now.')};
 $('patUndo').onclick=()=>{if(!patHist.length)return;const h=JSON.parse(patHist.pop());S.patterns=h.p;patAct=h.a;patCommit('')};
 $('patClear').onclick=()=>{if(!patCells(contCm()).length)return;patSet([],'Section '+(patAct+1)+' cleared. Undo brings it back.')};
