@@ -762,6 +762,49 @@ function layerWalls(items,C,opt){
 /* Manual row patterns: the container is split into sections from the front wall to the doors. Each
    section has its own row, drawn by the user on the door face, repeated for a set number of rows (or as
    many as fit). A row is copied while stock lasts; any remaining cartons go into the space left. */
+/* Thorough gap fill: after the main passes, look at every carton top that is not fully covered and try
+   each left-over carton in each orientation against the edges around it. Catches gaps between rows of
+   different patterns that the corner-point search misses. Kept to loads without stacking-strength limits. */
+function gapFill(res,C){
+  const P=res.placed,left=res.left;
+  const lim=b=>b.maxStackKg!=null&&isFinite(b.maxStackKg);
+  if(!left.length||P.some(lim)||left.some(lim))return 0;
+  const SUP=C.sup==null?.7:C.sup,ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1),BS=50,G=[];
+  const put=b=>{for(let i=Math.max(0,Math.floor(b.x/BS)),e=Math.floor((b.x+b.dx-E)/BS);i<=e;i++)(G[i]||(G[i]=[])).push(b)};
+  const near=(x1,x2)=>{const out=new Set();for(let i=Math.max(0,Math.floor(x1/BS)),e=Math.floor(x2/BS);i<=e;i++)if(G[i])G[i].forEach(b=>out.add(b));return out};
+  P.forEach(put);
+  let kg=P.reduce((a,b)=>a+b.kg,0),added=0;
+  const kinds=[];left.forEach(it=>{let k=kinds.find(t=>t.key===it.key);if(!k){k={key:it.key,it,list:[],os:orients(it,C)};kinds.push(k)}k.list.push(it)});
+  kinds.sort((a,b)=>b.it.l*b.it.w*b.it.h-a.it.l*a.it.w*a.it.h);
+  const fits=(q,nb)=>{if(q.x<-E||q.z<-E||q.x+q.dx>C.L+E||q.z+q.dz>C.W+E||q.y+q.dy>C.H+E)return false;
+    for(const o of nb)if(q.x<o.x+o.dx-E&&q.x+q.dx>o.x+E&&q.y<o.y+o.dy-E&&q.y+q.dy>o.y+E&&q.z<o.z+o.dz-E&&q.z+q.dz>o.z+E)return false;
+    if(q.y<=E)return true;let a=0;for(const o of nb){if(Math.abs(o.y+o.dy-q.y)>E)continue;const ox=ov(q.x,q.x+q.dx,o.x,o.x+o.dx),oz=ov(q.z,q.z+q.dz,o.z,o.z+o.dz);if(ox>E&&oz>E){if(!o.stack)return false;a+=ox*oz}}
+    return a>=SUP*q.dx*q.dz-1e-6};
+  for(const k of kinds){
+    const minH=Math.min(...k.os.map(o=>o[2]));
+    while(k.list.length&&kg+k.list[k.list.length-1].kg<=C.maxKg+1e-6){
+      let best=null;
+      for(const s of P){if(!s.stack)continue;const y=s.y+s.dy;if(y+minH>C.H+E)continue;
+        const nb=near(s.x-80,s.x+s.dx+80);
+        let cov=0;for(const o of nb)if(Math.abs(o.y-y)<=E){const ox=ov(s.x,s.x+s.dx,o.x,o.x+o.dx),oz=ov(s.z,s.z+s.dz,o.z,o.z+o.dz);if(ox>E&&oz>E)cov+=ox*oz}
+        if(cov>=s.dx*s.dz*.99)continue;
+        for(const [dx,dz,dy] of k.os){if(y+dy>C.H+E)continue;
+          const xs=new Set([s.x,s.x+s.dx-dx]),zs=new Set([s.z,s.z+s.dz-dz]);
+          for(const o of nb){if(o.x+o.dx>s.x-dx-E&&o.x+o.dx<s.x+s.dx+E)xs.add(o.x+o.dx);if(o.x-dx>s.x-dx-E&&o.x<s.x+s.dx+dx+E)xs.add(o.x-dx);
+            if(ov(o.x,o.x+o.dx,s.x-dx,s.x+s.dx+dx)>E){zs.add(o.z+o.dz);zs.add(o.z-dz)}}
+          zs.add(0);zs.add(C.W-dz);
+          for(const x of xs){if(best&&x>best.x+E)continue;for(const z of zs){if(z<-E||z+dz>C.W+E)continue;if(ov(x,x+dx,s.x,s.x+s.dx)<=E||ov(z,z+dz,s.z,s.z+s.dz)<=E)continue;
+            const q={x:Math.max(0,x),y,z:Math.max(0,z),dx,dy,dz};
+            if(best&&(q.x>best.x+E||(Math.abs(q.x-best.x)<=E&&(q.y>best.y+E||(Math.abs(q.y-best.y)<=E&&q.z>=best.z-E)))))continue;
+            if(fits(q,near(q.x-1,q.x+q.dx+1)))best=q}}}}
+      if(!best)break;
+      const it=k.list.pop(),b={pi:it.pi,x:best.x,y:best.y,z:best.z,dx:best.dx,dy:best.dy,dz:best.dz,kg:it.kg,maxStackKg:Infinity,stack:it.stack,ph:4};
+      P.push(b);put(b);kg+=it.kg;added++;left.splice(left.indexOf(it),1);
+    }
+  }
+  if(added)res.kg=kg;
+  return added;
+}
 function manualPack(items,C,sections,tpl,auto){
   const SUP=C.sup==null?.7:C.sup,ov=(a1,a2,b1,b2)=>Math.min(a2,b2)-Math.max(a1,b1);
   const pool={},placed=[],info=[],pat={};let kg=0,x=0,heavy=false;
@@ -792,6 +835,7 @@ function manualPack(items,C,sections,tpl,auto){
   const rest=[];Object.values(pool).forEach(q=>rest.push(...q));
   // only when asked: let the planner put the cartons left over into the space the rows leave
   const r=auto?pack(sorter(rest,C,'vol'),C,'free',tpl,placed):{placed,left:rest,kg,overW:heavy?rest.length:0,pat:{},room:null};
+  if(auto)r.gapFilled=gapFill(r,C);
   Object.assign(r.pat,pat);r.manualSecs=info;r.manualAuto=!!auto;
   return r;
 }
@@ -1076,7 +1120,7 @@ function rowText(i,res,short){
 let last=null,worker=null,jobId=0,busy=false,ctx=null;
 const PRESET_LIST=()=>Object.keys(PRE).filter(k=>k!=='20RF'&&k!=='40RH').sort((a,b)=>PRE[a].L*PRE[a].H-PRE[b].L*PRE[b].H).map(k=>({k,L:PRE[k].L,W:PRE[k].W,H:PRE[k].H,doorW:PRE[k].doorW,doorH:PRE[k].doorH,maxKg:PRE[k].kg}));
 function mkWorker(){
-  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,layerWalls,manualPack,validatePacking,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
+  try{const src='const E=.01;\n'+[orients,lanePlan,guill,wallPlan,tubePlan,pack,sorter,compactHybrid,repackHybridLayers,layerWalls,gapFill,manualPack,validatePacking,job].map(f=>f.toString()).join('\n')+'\nconst ORD='+JSON.stringify(ORD)+';\nonmessage=e=>{const d=e.data;postMessage({id:d.id,r:job(d,m=>postMessage({id:d.id,prog:m}))})};';
     const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
     w.onmessage=e=>{const m=e.data;if(m.id!==jobId)return;if(m.prog){$('status').textContent=m.prog+'…';return}busy=false;render(m.r)};
     w.onerror=()=>{worker=null;busy=false;calc()};return w}catch(e){return null}
